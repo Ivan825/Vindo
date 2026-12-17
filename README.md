@@ -17,10 +17,14 @@ No accounts, no servers of its own, nothing stored.</p>
 </p>
 
 <p align="center">
+  <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FIvan825%2FVindo&project-name=vindo&repository-name=vindo"><img src="https://vercel.com/button" alt="Deploy your own Vindo with Vercel"></a>
+</p>
+
+<p align="center">
+  <a href="#deploy-your-own">Deploy your own</a> ·
   <a href="#use-it">Use it</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#latency-quality-and-bandwidth">Performance</a> ·
-  <a href="#deploy-your-own">Deploy your own</a> ·
   <a href="#run-it-locally">Run locally</a> ·
   <a href="docs/how-it-works.md">Architecture</a> ·
   <a href="docs/performance.md">Measurements</a>
@@ -34,6 +38,11 @@ screen with its sound; everyone else watches and chats. It is a static web
 page: there is no Vindo server, no database and no sign-in. Rooms exist only
 while people are in them, and the chat disappears when you leave.
 
+**There is no official Vindo website.** Everyone runs their own copy: one
+click on the button above gives you a free Vercel deployment with your own
+link in about a minute, and you send that link to your friends. Copies on
+different sites can still share rooms.
+
 <p align="center">
   <img src="docs/screenshots/room.png" alt="A Vindo room: Arjun shares a night scene at 1080p, the connection panel shows 30 fps VP9 at 3 Mb/s with no loss, and four friends chat on the right" width="860">
 </p>
@@ -45,7 +54,8 @@ while people are in them, and the chat disappears when you leave.
 
 ## Use it
 
-1. Open your Vindo site and press **Start a room**. You get a link like
+1. [Deploy your own copy](#deploy-your-own) (once), open it and press
+   **Start a room**. You get a link like
    `https://your-vindo.vercel.app/#k7mq-x2pd-a9tf`.
 2. Send the link to your friends. Opening it asks for a name, which is what
    the chat shows.
@@ -186,13 +196,28 @@ Method, raw output and how to reproduce: [docs/performance.md](docs/performance.
 Vindo is a static site. Anyone can host a copy, for free, and copies can
 talk to each other.
 
-**Vercel**
+**Vercel, in one click (free plan is enough)**
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FIvan825%2FVindo)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FIvan825%2FVindo&project-name=vindo&repository-name=vindo)
 
-Or fork the repository, import it at [vercel.com/new](https://vercel.com/new)
-and deploy. [`vercel.json`](vercel.json) sets the build and the security
-headers; nothing else is needed.
+1. Press the button and sign in to Vercel with GitHub.
+2. Vercel copies Vindo into a new repository on your account and deploys
+   it. No settings to fill in.
+3. You get a link like `https://vindo-yourname.vercel.app`. That is your
+   Vindo; send room links from it to your friends.
+
+[`vercel.json`](vercel.json) sets the build and the security headers.
+
+To pick up later improvements: the button makes a plain copy, so pull
+from this repository into it (`git pull https://github.com/Ivan825/Vindo
+main`) and push; Vercel redeploys. If you would rather update with one
+click, **fork** this repository instead, import the fork at
+[vercel.com/new](https://vercel.com/new), and use GitHub's *Sync fork*
+button when you want the latest.
+
+Your deployment is yours: it is not listed anywhere, and this repository
+does not link to it. Vercel never sees the video, which goes straight
+between browsers, so the free plan's bandwidth is not touched by watching.
 
 **Anywhere else** (Netlify, Cloudflare Pages, GitHub Pages, any web server):
 

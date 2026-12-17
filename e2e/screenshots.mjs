@@ -2,10 +2,10 @@
 //
 //   npm run build && node e2e/screenshots.mjs
 
-import {spawn} from 'node:child_process'
 import {mkdirSync} from 'node:fs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
+import {serve} from './serve.mjs'
 
 const CHROME =
   process.env.CHROME_PATH ||
@@ -73,8 +73,7 @@ const FAKE_FILM = () => {
 
 async function main() {
   mkdirSync(OUT, {recursive: true})
-  const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {stdio: 'ignore'})
-  await sleep(1500)
+  const server = await serve(PORT)
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless: true,

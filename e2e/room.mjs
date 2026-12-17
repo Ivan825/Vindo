@@ -9,10 +9,10 @@
 //   npm run build && node e2e/room.mjs            (headless)
 //   HEADED=1 node e2e/room.mjs                    (watch it)
 
-import {spawn} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
+import {serve} from './serve.mjs'
 
 const CHROME =
   process.env.CHROME_PATH ||
@@ -110,8 +110,7 @@ const READ_DELAY = () => {
 }
 
 async function main() {
-  const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {stdio: 'ignore'})
-  await sleep(1500)
+  const server = await serve(PORT)
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless: !process.env.HEADED,
@@ -133,7 +132,8 @@ async function main() {
     })
     page.on('pageerror', e => console.log(`[${name}] page error:`, e.message))
     page.on('console', m => {
-      if (m.type() === 'error') console.log(`[${name}] console:`, m.text())
+      // A public relay being down is expected and harmless: Trystero uses several.
+      if (m.type() === 'error' && !/WebSocket connection to 'wss:/.test(m.text())) console.log(`[${name}] console:`, m.text())
     })
     await page.goto(`${BASE}#${room}`)
     await page.fill('input[aria-label="Your name"]', name)

@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.1.0 · 2026-12-17
+
+First release.
+
 ### Added
 
 - Rooms: start one, share the link, join with a name. Peers find each
@@ -35,4 +39,7 @@ follow [Semantic Versioning](https://semver.org/).
 - Warm "living room" look in plain CSS with system fonts; phone layout
   with controls under the picture.
 - End-to-end test with three Chrome instances that measures glass-to-glass
-  delay, bitrate and adaptation, served with the production CSP.
+  delay, bitrate and adaptation, served with the production CSP, plus a
+  pop-out chat test. Both run in CI.
+- One-click Vercel deployment; `vercel.json` keeps Vercel's bot from
+  commenting on commits.
