@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Vindo to do?
+  - type: checkboxes
+    id: static
+    attributes:
+      label: Fits the project
+      options:
+        - label: This works without a server, accounts or stored data.

@@ -1,0 +1,132 @@
+# How Vindo works
+
+Vindo is a static page. Everything below happens inside the browsers of the
+people in a room; the only outside service involved is a set of public
+Nostr relays, used for a few seconds while people find each other.
+
+## The pieces
+
+| File | What it does |
+| --- | --- |
+| [`src/net/session.ts`](../src/net/session.ts) | One person's membership of a room: presence, chat, who is sharing, and the media connections that follow |
+| [`src/net/broadcaster.ts`](../src/net/broadcaster.ts) | The sharer's side: one outgoing media connection per viewer, each with its own encoding settings |
+| [`src/net/receiver.ts`](../src/net/receiver.ts) | The viewer's side: one incoming connection, jitter-buffer mode, stats, recovery |
+| [`src/net/capture.ts`](../src/net/capture.ts) | Asks the browser for a screen, window or tab with its sound |
+| [`src/lib/quality.ts`](../src/lib/quality.ts) | Codec order, per-viewer resolution and bitrate |
+| [`src/lib/sdp.ts`](../src/lib/sdp.ts) | The two SDP edits Vindo makes (Opus stereo and start bitrate) |
+| [`src/lib/share.ts`](../src/lib/share.ts) | Deciding who is sharing |
+| [`src/lib/chat.ts`](../src/lib/chat.ts) | Validating and de-duplicating chat messages |
+| [`src/ui/`](../src/ui) | The page: home, name prompt, room |
+
+## 1. Joining a room
+
+The room code is the part of the address after `#`. It never reaches the
+web server hosting Vindo, because browsers do not send the `#` part.
+
+`Session` calls Trystero's `joinRoom` with:
+
+- `appId`, so only Vindo peers meet (configurable with `VITE_APP_ID`);
+- `password: roomCode`, so the handshake is encrypted (AES-GCM, key derived
+  with PBKDF2) before it is published to a relay, and relay operators can
+  neither read it nor tell rooms apart;
+- `identity: 'none'`, so Trystero keeps no identity in the browser between
+  visits.
+
+Trystero publishes to several relays at once and opens a WebRTC data
+channel to each peer it finds. From then on, the relays are not used.
+
+## 2. Messages between peers
+
+All of these travel over the data channels, never through a relay.
+
+| Action | Sent by | Contents |
+| --- | --- | --- |
+| `hello` | everyone, to each new peer and after a rename | protocol version, name, and the current share if the sender is the sharer |
+| `chat` | the writer, to everyone | id, name, text (up to 1000 characters), time |
+| `share` | the sharer | `{on: true, claim}` when starting, `{on: false, sid}` when stopping |
+| `sig` | sharer and one viewer | media negotiation, see below |
+| `report` | each viewer, every 2 s | how they are watching: state, height, frame rate, round trip, health |
+
+Every incoming message is validated (`isSignal`, `isClaim`,
+`validateMessage`, `cleanName`) before it is used, and text is always put
+on the page with `textContent`, never as HTML.
+
+There is no chat history sync: a message reaches the people in the room
+when it is sent, and no one else, ever.
+
+## 3. Who is sharing
+
+Only one person shares at a time, and starting a share takes over. To make
+every browser agree on who that is without a server, a share is a *claim*
+`{peerId, sid, seq}`:
+
+- `seq` is a Lamport counter: a new claim takes one more than the highest
+  `seq` its sender has seen;
+- a claim beats another if its `seq` is higher, or, for equal `seq`, if its
+  `peerId` sorts higher.
+
+That is a total order, so two people pressing *Share* at the same moment
+end with the same winner on every screen, regardless of message order or
+anyone's clock ([`tests/share.test.ts`](../tests/share.test.ts)). A sharer
+who sees a claim beating its own stops sharing and says who took over.
+
+## 4. Media: one connection per viewer
+
+When a viewer learns of a share (from `share` or from the sharer's
+`hello`), it asks for the stream with a `sig` message `{t: 'req'}`. The
+sharer then builds a dedicated `RTCPeerConnection` for that viewer:
+
+1. **Transceivers** are send-only: one video, and one audio if the capture
+   has sound.
+2. **Codec order** comes from `videoCodecOrder` (AV1 first only with a
+   hardware encoder, otherwise VP9, then VP8, AV1, H.264). Nothing is
+   removed, so the viewer's browser can always pick something it decodes.
+   Audio prefers RED over Opus.
+3. **Offer** goes to the viewer, which answers. Before applying the answer,
+   the sharer edits it (`tuneOpus`, `setVideoStartBitrate`):
+   - `stereo=1;sprop-stereo=1`: the answer's Opus line is what tells Chrome
+     the receiver wants stereo; without it, Chrome sends mono;
+   - `maxaveragebitrate`, `useinbandfec=1`, `usedtx=0`;
+   - `x-google-start-bitrate=1500` on video codecs.
+4. **ICE candidates** trickle both ways over `sig`.
+5. **Encoding settings** are applied with `setParameters` and re-applied
+   whenever something changes: the viewer's picture size, the negotiated
+   codec (read from stats once connected), or the sharer's Film/Text and
+   quality choices.
+
+The viewer reports its picture size in device pixels and whether the page
+is visible (`{t: 'view', w, h, visible}`), whenever that changes, debounced
+by 250 ms. `videoEncoding` turns that into the settings for that viewer:
+
+```
+shown height  = min(w / sourceWidth, h / sourceHeight) × sourceHeight
+sent height   = smallest of 360, 480, 540, 720, 900, 1080, 1440 ≥ 0.95 × shown,
+                capped at the preset (1080/720/480) and the source
+scale         = source height / sent height
+max bitrate   = base[preset][mode] × codec factor × (sent / preset height)^1.5,
+                at least 250 kb/s
+active        = visible
+```
+
+Snapping to standard heights means dragging a window around does not
+reconfigure the encoder on every pixel.
+
+## 5. Recovery
+
+- If a viewer's request gets no offer within 4 s, it asks again.
+- If the connection fails, the sharer tries an ICE restart (up to three
+  times) and the viewer, after 1.5 s, throws its connection away and asks
+  for a fresh one. A connection that stays `disconnected` for 8 s is treated
+  as failed.
+- If the sharer leaves or closes the tab, everyone's stage clears.
+
+## 6. Playback
+
+The viewer's `<video>` plays with sound if the browser allows it. If the
+browser wants a click first, it plays muted and shows *Tap to turn on
+sound*.
+
+`Live` leaves the jitter buffer to WebRTC's own adaptive logic (as little
+delay as the network allows). `Smooth` sets `jitterBufferTarget` to 500 ms
+on both audio and video receivers (or `playoutDelayHint` on older Chrome),
+which gives retransmitted packets time to arrive before they are due.

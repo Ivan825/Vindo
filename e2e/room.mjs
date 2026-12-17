@@ -19,7 +19,7 @@ const CHROME =
   (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined)
 const PORT = 4179
 const BASE = `http://localhost:${PORT}/?debug${process.env.CODEC ? `&codec=${process.env.CODEC}` : ''}`
-const SECONDS = Number(process.env.SECONDS || 20)
+const SECONDS = Number(process.env.MEASURE_SECONDS || 20)
 
 const CSP = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))
   .headers.flatMap(h => h.headers)
