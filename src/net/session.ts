@@ -10,7 +10,7 @@ import {joinRoom, type Room} from 'trystero'
 import {config, rtcConfig} from '../config'
 import {ChatLog, MESSAGE_MAX, validateMessage, type ChatMessage} from '../lib/chat'
 import {cleanName, shortId} from '../lib/ids'
-import {probeEncoders, type ContentMode, type EncoderSupport, type QualityPreset} from '../lib/quality'
+import {type ContentMode, type EncoderSupport, type QualityPreset} from '../lib/quality'
 import {isClaim, ShareState, type ShareClaim} from '../lib/share'
 import {health, type ViewerStats} from '../lib/stats'
 import {Broadcaster, type LinkState} from './broadcaster'
@@ -18,6 +18,7 @@ import {applyContentMode, captureScreen} from './capture'
 import {Emitter} from './emitter'
 import {isSignal, PROTOCOL_VERSION, type Hello, type ShareMsg, type Signal, type ViewerReport} from './protocol'
 import {Receiver, type LatencyMode, type ReceiverState} from './receiver'
+import {encoderSupport, hardwareReady, warmUpEncoder} from './warmup'
 
 export type Person = {
   id: string
@@ -189,6 +190,8 @@ export class Session extends Emitter<Events> {
   // ---- sharing -------------------------------------------------------
 
   async startShare(mode: ContentMode, preset: QualityPreset): Promise<void> {
+    // Start the hardware encoder while the person picks what to share.
+    const warm = warmUpEncoder()
     const stream = await captureScreen(mode)
     try {
       this.selfId ||= await this.selfReady
@@ -200,8 +203,7 @@ export class Session extends Emitter<Events> {
       for (const t of stream.getTracks()) t.stop()
       return
     }
-    const settings = stream.getVideoTracks()[0]?.getSettings() ?? {}
-    const encoders: EncoderSupport = await probeEncoders(settings.width ?? 1920, settings.height ?? 1080)
+    const encoders: EncoderSupport = await encoderSupport()
     this.closeReceiver()
     this.stopBroadcast(false)
 
@@ -217,8 +219,12 @@ export class Session extends Emitter<Events> {
         const p = this.peers.get(peerId)
         if (p) p.link = state
         this.emitPeople()
-      }
+      },
+      hardwareReady()
     )
+    void warm.then(ok => {
+      if (ok && this.broadcaster?.sid === claim.sid) void this.broadcaster.useHardware()
+    })
     const video = stream.getVideoTracks()[0]
     video?.addEventListener('ended', () => {
       if (this.broadcaster?.sid === claim.sid) this.stopShare()

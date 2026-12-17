@@ -23,6 +23,19 @@ const report = (bytes: number, packets: number, lost: number) => [
 ]
 
 describe('readStats', () => {
+  it('reports each buffer over the last interval, not since the start', () => {
+    const at = (vDelay: number, vCount: number, aDelay: number, aCount: number) => [
+      {id: 'v', type: 'inbound-rtp', kind: 'video', jitterBufferDelay: vDelay, jitterBufferEmittedCount: vCount},
+      {id: 'a', type: 'inbound-rtp', kind: 'audio', jitterBufferDelay: aDelay, jitterBufferEmittedCount: aCount}
+    ]
+    const first = readStats(at(3, 30, 48, 48000), null, 0)
+    expect(first.stats).toMatchObject({buffer: 100, audioBuffer: 1})
+    // The next second: 30 frames waited 20 ms each, sound 40 ms.
+    const next = readStats(at(3.6, 60, 48 + 1.92 * 1000 * 0.04 * 25, 96000), first.sample, 1000)
+    expect(next.stats.buffer).toBe(20)
+    expect(next.stats.audioBuffer).toBe(40)
+  })
+
   it('reads picture, codec, round trip and buffer', () => {
     const {stats} = readStats(report(0, 0, 0), null, 0)
     expect(stats).toMatchObject({width: 1920, height: 1080, fps: 30, rtt: 42, buffer: 50, codec: 'H264', relayed: false})

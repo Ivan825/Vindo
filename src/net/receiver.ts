@@ -1,6 +1,7 @@
 // The viewer's side: one incoming media connection from the sharer.
 
-import {rtcConfig} from '../config'
+import {config, rtcConfig} from '../config'
+import {nextHold, type SyncHold} from '../lib/avsync'
 import {readStats, type StatsSample, type ViewerStats} from '../lib/stats'
 import {Emitter} from './emitter'
 import {iceToJson, type Signal} from './protocol'
@@ -36,6 +37,7 @@ export class Receiver extends Emitter<Events> {
   private closed = false
   private latency: LatencyMode
   private view: {w: number; h: number; visible: boolean} | null = null
+  private hold: SyncHold = {video: 0, audio: 0}
 
   constructor(
     readonly sharerId: string,
@@ -97,7 +99,18 @@ export class Receiver extends Emitter<Events> {
 
   setLatency(mode: LatencyMode): void {
     this.latency = mode
-    if (this.pc) for (const r of this.pc.getReceivers()) applyLatency(r, mode)
+    this.applyTargets()
+  }
+
+  /** Jitter buffer targets: the chosen mode plus the lip-sync hold. */
+  private applyTargets(): void {
+    if (!this.pc) return
+    const base = this.latency === 'smooth' ? SMOOTH_BUFFER_MS : 0
+    for (const r of this.pc.getReceivers()) {
+      const kind = r.track?.kind
+      if (kind !== 'audio' && kind !== 'video') continue
+      setTarget(r, base + this.hold[kind])
+    }
   }
 
   close(): void {
@@ -128,7 +141,7 @@ export class Receiver extends Emitter<Events> {
       if (e.candidate && e.candidate.candidate) this.send({t: 'ice', sid: this.sid, c: iceToJson(e.candidate)})
     }
     pc.ontrack = e => {
-      applyLatency(e.receiver, this.latency)
+      this.applyTargets()
       const src = e.streams[0]
       const tracks = src ? src.getTracks() : [e.track]
       for (const t of tracks) {
@@ -191,19 +204,48 @@ export class Receiver extends Emitter<Events> {
       const {stats, sample} = readStats(entries, this.sample, performance.now())
       this.sample = sample
       this.emit('stats', stats)
+      if (stats.buffer !== null && stats.audioBuffer !== null && !config.lab.has('sync')) {
+        const next = nextHold(this.hold, {
+          videoBuffer: stats.buffer,
+          audioBuffer: stats.audioBuffer,
+          outputLatency: outputLatencyMs()
+        })
+        if (next.video !== this.hold.video || next.audio !== this.hold.audio) {
+          this.hold = next
+          this.applyTargets()
+        }
+      }
     } catch {
       // the connection closed while reading
     }
   }
 }
 
-function applyLatency(r: RTCRtpReceiver, mode: LatencyMode): void {
-  const target = mode === 'smooth' ? SMOOTH_BUFFER_MS : null
+function setTarget(r: RTCRtpReceiver, ms: number): void {
   const rx = r as unknown as {jitterBufferTarget?: number | null; playoutDelayHint?: number | null}
   try {
-    if ('jitterBufferTarget' in r) rx.jitterBufferTarget = target
-    else if ('playoutDelayHint' in r) rx.playoutDelayHint = target === null ? null : target / 1000
+    if ('jitterBufferTarget' in r) {
+      if (rx.jitterBufferTarget !== ms) rx.jitterBufferTarget = ms
+    } else if ('playoutDelayHint' in r) rx.playoutDelayHint = ms / 1000
   } catch {
     // not supported in this browser
+  }
+}
+
+/**
+ * How long the output device takes to play sound, in ms: a few ms for
+ * built-in speakers, ~150-250 ms for Bluetooth headphones. Read from an
+ * idle AudioContext on the default device, which the video plays to too.
+ */
+let probe: AudioContext | null = null
+export function outputLatencyMs(): number {
+  try {
+    if (!probe && typeof AudioContext !== 'undefined') probe = new AudioContext()
+    if (!probe) return 0
+    if (probe.state === 'suspended') void probe.resume().catch(() => {})
+    const s = probe.outputLatency
+    return typeof s === 'number' && Number.isFinite(s) ? Math.min(500, Math.round(s * 1000)) : 0
+  } catch {
+    return 0
   }
 }

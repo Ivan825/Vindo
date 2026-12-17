@@ -602,7 +602,8 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
       statsPanel.textContent = [
         `picture  ${s.width}×${s.height} · ${Math.round(s.fps)} fps${s.codec ? ` · ${s.codec}` : ''}`,
         `rate     ${formatBitrate(s.bitrate)}`,
-        `delay    ${s.rtt ?? '–'} ms round trip${s.buffer !== null ? ` · ${s.buffer} ms buffer` : ''}`,
+        `delay    ${s.rtt ?? '–'} ms round trip`,
+        `buffer   picture ${s.buffer ?? '–'} ms · sound ${s.audioBuffer ?? '–'} ms`,
         `loss     ${(s.loss * 100).toFixed(1)}%`,
         `route    ${s.relayed ? 'via TURN relay' : 'direct'}`,
         `mode     ${latency === 'smooth' ? 'smooth (+500 ms buffer)' : 'live'}`

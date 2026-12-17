@@ -1,77 +1,155 @@
 # Performance
 
-How Vindo's delay, picture and bandwidth were measured, the results, and
-how to reproduce them.
+How Vindo's delay, smoothness, picture and bandwidth were measured, the
+results, and how to reproduce them. Everything here was measured with
+Chrome 159 on an M2 MacBook Air; numbers on other machines will differ,
+the comparisons should not.
 
-## Method
+## Two test rigs
 
-[`e2e/room.mjs`](../e2e/room.mjs) starts the production build and opens
-three Chrome instances in one room, connecting through the real public
-relays. The sharer's "screen" is a 1080p canvas redrawn 30 times a second
-with moving shapes, plus a stereo test tone. Every frame carries the
-sender's clock: 24 bits of milliseconds drawn as black and white 40 px
-blocks in the top-left corner.
+**[`e2e/room.mjs`](../e2e/room.mjs)** is the end-to-end check: the
+production build, three Chrome instances in one room, connecting through
+the real public relays, served with the production security headers. It
+checks behaviour (sharing, adaptation, chat, takeover) and measures
+delay on a perfect local link.
 
-Four times a second, the viewer copies the frame currently shown by its
-`<video>` element into a canvas, reads the blocks back, and subtracts that
-from its own clock. All three browsers run on one machine, so they share a
-clock, and the difference is the whole path: capture, encode, packetise,
-send, jitter buffer, decode and display.
+**[`e2e/bench.mjs`](../e2e/bench.mjs)** measures behaviour on bad
+networks. Every media packet between sharer and viewer goes through a UDP
+proxy ([`e2e/netem.mjs`](../e2e/netem.mjs)); the bench rewrites ICE
+candidates in the page so there is no other way through. The proxy adds,
+per direction:
 
-What this does and does not measure:
+| Profile | Sharer → viewer | Viewer → sharer |
+| --- | --- | --- |
+| `good` | 5 ms | 5 ms |
+| `wifi` | 12 ms ± 10 ms jitter, 1% loss in bursts of ~2 | same |
+| `lossy` | 30 ms ± 8 ms, 5% loss in bursts of ~2 | 30 ms ± 8 ms, 2% loss |
+| `slow` | 25 ms ± 5 ms, 2.5 Mb/s with a 400 ms queue | 25 ms |
+| `home` | 20 ms ± 6 ms, 0.5% loss; all viewers share one 6 Mb/s upload with a 300 ms queue | 20 ms |
+| `bad` | 60 ms ± 20 ms, 3% loss in bursts of ~3, 1.5 Mb/s, 300 ms queue | 60 ms ± 20 ms, 2% loss |
 
-- It measures **Vindo's own delay**: encoder settings, jitter buffer,
-  codec. It does **not** include network distance, since there is none.
-  For a real room, add the one-way delay between sharer and viewer (half
-  the round trip shown in the connection panel).
-- All three browsers compete for one CPU, which is harsher on the sharer
-  than a real room, where each viewer has its own machine. The spread
-  between runs (43 to 66 ms median) is mostly that contention.
-- Bitrates come from the viewer's `getStats()`, sampled once a second.
+Jitter delays packets without reordering them, as a real queue does.
+The sharer and the viewers run in separate Chrome processes.
+
+Both rigs time the picture the same way: every frame of the fake screen
+carries the sender's clock as 24 black and white blocks, and the viewer
+reads them back out of the frame its `<video>` element is showing. The
+bench also times the sound: a beep starts on every whole second of the
+sender's clock, and an `AudioWorklet` on the viewer finds each onset to
+the sample. Both machines share one clock, so these are true
+glass-to-glass delays. The audio figure leaves out the output device's
+own latency (see [Lip sync](#lip-sync) for why that matters), and test
+sound goes to a silent output.
+
+Caveats: all browsers share one machine's CPU, which is harsher on the
+sharer than a real room; and runs vary, so the tables give medians of
+several 30-second runs with three viewers.
 
 ## Results
 
-Chrome 159, macOS, 1080p30 shared to two viewers.
+### Before and after
+
+The same bench, old behaviour (`?sync=native&codec=VP9`) against the
+current build. Median of two 30 s runs, three viewers each.
+
+| Network | Picture p50 / p95 | Sound p50 | Freezes per 30 s | Sharer CPU |
+| --- | --- | --- | --- | --- |
+| good | 58 / 78 → 62 / 89 ms | 84 → 86 ms | 0 → 0 | 176% → **81%** |
+| wifi | 125 / 151 → 123 / 146 ms | 127 → 117 ms | 0 → 0 | 161% → **69%** |
+| lossy | 159 / 281 → 172 / **224** ms | 148 → **128** ms | 1 → 3 | 162% → **62%** |
+| slow | 171 / 266 → 168 / **194** ms | 200 → 199 ms | 0 → 0 | 157% → **70%** |
+| home | 225 / 495 → **169 / 197** ms | 250 → **185** ms | 2 → 1 | 143% → **58%** |
+| bad | 364 / 771 → 389 / 539 ms | 373 → 330 ms | 6 → 6 | 133% → **62%** |
+
+(`bad` varies the most between runs; its row is from the four-run
+comparison below.) Bitrate fell too: on `lossy`, 5.0 → 2.6–2.8 Mb/s for
+the same picture size, because H.265 needs fewer bits than VP9.
+
+### Lip sync
+
+The largest single fix. Browsers keep audio and video from one stream in
+sync by holding back whichever is ahead, without limit. Measured on the
+`wifi` profile with sync left to Chrome, the picture's delay crept from
+~100 ms to ~250 ms over 30 s, and in one run to a second, with 10 s of
+frozen picture and the sound held back by a second to match. With the
+streams decoupled, both arrived within ~10 ms of each other and stayed
+there (picture 123 ms, sound ~130 ms, median of three runs).
+
+The same mechanism chases headphone latency. This Mac's Bluetooth
+headphones report 192 ms of output latency; with them, Chrome held the
+picture back ~200 ms even on a perfect link. That part is right (the
+lips should match what you hear), so Vindo keeps it, but bounded: see
+[how it works](how-it-works.md#7-lip-sync).
+
+### Encoders
+
+Each viewer has their own encoder on the sharer's machine. 1080p30 to
+three viewers, whole sharer browser:
+
+| Codec | Sharer CPU | Bitrate | Picture delay |
+| --- | --- | --- | --- |
+| **H.265, hardware** | **50%** | **4.1 Mb/s** | 67 ms |
+| H.264, hardware | 50% | 5.4 Mb/s | 68 ms |
+| VP9, software | 209% | 4.7 Mb/s | 63 ms |
+| VP8, software | 220%, fell to 26 fps | 4.4 Mb/s | 64 ms |
+| AV1, software | 332% | 3.4 Mb/s | 102 ms |
+
+Under loss, four 30 s runs each, same build, only the codec differs:
+
+| | H.265 | VP9 |
+| --- | --- | --- |
+| `lossy` picture p50 / p95 | 168 / 218 ms | 167 / 215 ms |
+| `lossy` freezes per 30 s | 2 (388 ms) | 1 (221 ms) |
+| `bad` freezes per 30 s | 6 (1.9 s) | 5 (1.4 s) |
+| `lossy` bitrate | 2.6 Mb/s | 4.4 Mb/s |
+| Sharer CPU | 62–71% | 140–168% |
+
+VP9 rides out heavy loss slightly better (about one more short freeze
+per 30 s at 5% loss); H.265 costs 40% less bandwidth and less than half
+the CPU. A sharer playing a film on a laptop has little CPU to spare, and
+an overloaded sharer stutters for everyone, so hardware goes first.
+`?codec=VP9` on the sharer's address forces VP9.
+
+Two things about hardware encoders, both measured:
+
+- **The first one takes ~6 s to start** (5.9 s headed or headless, then
+  ~0.1 s for every one after it). The first build of Vindo offered H.264
+  first and measured 10.7 s to the first picture; this is why. Shares now
+  start in VP9 (0.5–0.7 s) while a throwaway connection warms the
+  hardware encoder, then switch over without a gap.
+- **The switch itself is invisible to viewers.** Sampling a viewer's
+  screen every 100 ms across the switch found no blank or unreadable
+  frame. The sharer's own preview can go blank for about a second at that
+  moment (Chrome's GPU process is busy starting the encoders); the shared
+  tab itself is not affected.
+- **macOS's HEVC encoder refuses odd sizes** (853×480 and 1512×823 fail,
+  852×480 and 1512×822 work), and Chrome then uses another codec for the
+  rest of the page. Vindo picks scale factors that give even sizes.
+
+### Sound
+
+At 5% bursty loss, with RED and in-band FEC, 0.7–0.9% of the sound had
+to be concealed. Two things that did not help, measured and dropped:
+
+- **10 ms Opus packets** reached viewers 10–15 ms sooner but doubled the
+  concealed sound under loss (1.6% instead of 0.8%) and raised it on
+  Wi-Fi. Available as `?ptime=10`.
+- **More RED redundancy** (two or three earlier packets per packet) made
+  no difference; Chrome appears to send one either way. Audio NACK did
+  not help either.
+
+### Local link (e2e/room.mjs)
 
 | | Result |
 | --- | --- |
-| Peers find each other through the relays | 2.6–7.4 s |
-| Share pressed to first picture | 0.5–0.8 s |
+| Peers find each other through the relays | 2.5–7.4 s |
+| Share pressed to first picture | 0.4–1.0 s |
 | Glass-to-glass delay, median | 43–66 ms |
-| Glass-to-glass delay, p90 | 58–131 ms |
-| Packet loss | 0% |
 | First second of picture | ~1.5 Mb/s (start bitrate) |
-| Viewer window 900×700 (picture ≈ 360 lines) | 360p at ~1.1 Mb/s |
-| Viewer window 2400×1500 | 1080p at ~4.6 Mb/s |
+| Viewer window 900×700 (picture ≈ 360 lines) | 360p at ~1.0 Mb/s |
+| Viewer window 2400×1500 | 1080p at ~4.4 Mb/s |
 | Viewer tab hidden | ~227 kb/s (stereo Opus + RED, no video) |
 | Tab shown again | video back within 3 s |
-
-### Choosing the codec
-
-The same run, forcing each codec first with `?codec=` (a diagnostic
-switch, see [`src/config.ts`](../src/config.ts)):
-
-| Codec | First picture | Median delay | p90 delay | Notes |
-| --- | --- | --- | --- | --- |
-| H.264 | 10.7 s | 111 ms | 141 ms | 1080p, 5.5 Mb/s |
-| VP8 | 0.5 s | 64 ms | 82 ms | dropped itself to 720p under CPU load |
-| **VP9** | **0.7 s** | **52 ms** | **76 ms** | 1080p, 4.9 Mb/s |
-| AV1 | 0.5 s | 59 ms | 639 ms | 3.8 Mb/s, but software encoding stalled |
-
-The first build offered H.264 first, on the theory that hardware encoding
-would be fastest. The measurement said otherwise: the first picture took
-over ten seconds and the delay was twice VP9's. VP9 is now first. AV1 is
-offered first only when `navigator.mediaCapabilities.encodingInfo` reports
-a power-efficient (hardware) AV1 encoder on the sharer's machine.
-
-### Before and after
-
-| | First build | Now |
-| --- | --- | --- |
-| First picture | 10–15 s | 0.5–0.8 s |
-| Median delay | 213 ms | 43–66 ms |
-| Viewer in a normal window | ~5.9 Mb/s at 1080p | ~1.1 Mb/s at 360–480p |
-| Viewer with tab hidden | full video | ~227 kb/s |
 
 ## Reproduce
 
@@ -81,30 +159,43 @@ npm run build
 npm run e2e                    # MEASURE_SECONDS=30 for a longer measurement
 CODEC=AV1 npm run e2e          # force a codec
 HEADED=1 npm run e2e           # watch the browsers
+
+npm run bench                                  # every network profile, once
+NET=wifi,lossy REPEAT=3 npm run bench          # chosen profiles, repeated
+LAB="sync=native&codec=VP9;" npm run bench     # compare against the old behaviour
+TIMELINE=1 NET=wifi npm run bench              # second-by-second buffers and losses
 ```
+
+`LAB` takes `;`-separated sets of diagnostic URL switches; an empty entry
+is the default build. The switches: `codec=` (force a video codec),
+`sync=native` (the browser's own lip sync), `ptime=` (Opus packet length),
+`svc=` (a scalability mode such as `L1T3`). Other variables: `VIEWERS`,
+`BENCH_SECONDS`, `DPR` (device pixel ratio, 2 for 1080p pictures),
+`VERBOSE`, `STARTUP` (frame-by-frame start of a share), `SAME` (all in one
+browser), `HEADED`.
 
 ## Raw output
 
-The run the results table is taken from:
+The latest `e2e/room.mjs` run:
 
 ```
-room e2e-ql7lrgeg
-  ok  three people found each other through the relays (2.7 s)
+room e2e-4j6f2cdm
+  ok  three people found each other through the relays (2.1 s)
   ok  the empty-room panel is hidden while a share plays
-  ok  both viewers see Ana's screen (0.5 s to first picture)
+  ok  both viewers see Ana's screen (0.4 s to first picture)
   ok  the shared stream carries audio
-measuring for 15 s…
-  glass-to-glass delay: median 66 ms, p90 131 ms, min 27 ms (60 samples)
-  picture 853x480 @ 30 fps, VP9, 1.57 Mb/s, loss 0.00%, rtt 0 ms
+measuring for 20 s…
+  glass-to-glass delay: median 44 ms, p90 63 ms, min 17 ms (77 samples)
+  picture 856x482 @ 30 fps, H264, 1.48 Mb/s, loss 0.00%, rtt 0 ms
   ok  clock stamps decoded from the video
-  ok  VP9 is chosen by default (got VP9)
-  first second of picture: 1.63 Mb/s
-  small window: 360p at 1.06 Mb/s; large window: 1080p at 4.62 Mb/s
+  ok  an efficient codec is in use (got H264)
+  first second of picture: 1.70 Mb/s
+  small window: 360p at 1.01 Mb/s; large window: 1080p at 4.44 Mb/s
   ok  a smaller window is sent fewer pixels
   ok  a large window gets full 1080p
   tab hidden: 227 kb/s
   ok  a hidden tab receives sound only
-  ok  video resumes when the tab is shown again (2.98 Mb/s)
+  ok  video resumes when the tab is shown again (2.92 Mb/s)
   ok  the sharer sees both viewers reported as watching
   ok  chat reaches everyone
   ok  Cy rejoins

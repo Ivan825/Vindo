@@ -6,6 +6,32 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- A long chat grew the page instead of scrolling inside its own box, so
+  the picture scrolled away. The room is now exactly one screen tall and
+  only the message list scrolls.
+- Sound and picture crept further behind over a session, and sound
+  stretched while the picture recovered from lost packets. The browser's
+  own lip sync held whichever stream was ahead back without limit,
+  including for Bluetooth headphones. Sound and picture now travel as
+  separate streams and each viewer lines them up itself, with limits
+  (`src/lib/avsync.ts`).
+
+### Changed
+
+- The sharer uses the machine's hardware video encoder (H.265, H.264 or
+  AV1) when it has one: a quarter of the CPU of software VP9 per viewer,
+  at a lower bitrate. Shares start in VP9 at once and move to the hardware
+  encoder within seconds, after it has been started in the background.
+- The connection panel shows the picture and sound buffers separately.
+
+### Added
+
+- `e2e/bench.mjs`: a benchmark under emulated bad networks (delay,
+  jitter, bursty loss, capacity limits, a shared home upload) through a
+  UDP proxy (`e2e/netem.mjs`), timing both picture and sound end to end.
+
 ## 0.1.0 · 2026-12-17
 
 First release.

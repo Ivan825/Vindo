@@ -76,8 +76,8 @@ async function main() {
   const server = await serve(PORT)
   const browser = await chromium.launch({
     executablePath: CHROME,
-    headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required']
+    headless: !process.env.HEADED,
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output']
   })
   const open = async (w, h) => {
     const mobile = w < 600
@@ -93,7 +93,7 @@ async function main() {
 
   const join = async (name, w = 1440, h = 900) => {
     const page = await open(w, h)
-    await page.goto(`http://127.0.0.1:${PORT}/?debug#${room}`)
+    await page.goto(`http://127.0.0.1:${PORT}/?debug${process.env.QUERY ?? ""}#${room}`)
     if (name === 'Maya') await page.screenshot({path: `${OUT}join.png`})
     await page.fill('input[aria-label="Your name"]', name)
     await page.click('button:has-text("Join the room")')
@@ -124,7 +124,8 @@ async function main() {
   await say(arjun, 'starting from the opening scene')
   await say(maya, 'that moon though')
   await say(lea, 'shh it’s starting')
-  await sleep(4000)
+  // Past the switch to the hardware encoder (see src/net/warmup.ts).
+  await sleep(10000)
   await maya.click('video')
   await maya.keyboard.press('i')
   await maya.mouse.move(500, 500)

@@ -10,10 +10,12 @@ Nostr relays, used for a few seconds while people find each other.
 | --- | --- |
 | [`src/net/session.ts`](../src/net/session.ts) | One person's membership of a room: presence, chat, who is sharing, and the media connections that follow |
 | [`src/net/broadcaster.ts`](../src/net/broadcaster.ts) | The sharer's side: one outgoing media connection per viewer, each with its own encoding settings |
-| [`src/net/receiver.ts`](../src/net/receiver.ts) | The viewer's side: one incoming connection, jitter-buffer mode, stats, recovery |
+| [`src/net/receiver.ts`](../src/net/receiver.ts) | The viewer's side: one incoming connection, jitter-buffer targets, lip sync, stats, recovery |
+| [`src/net/warmup.ts`](../src/net/warmup.ts) | Finds the hardware video encoder and starts it ahead of time |
 | [`src/net/capture.ts`](../src/net/capture.ts) | Asks the browser for a screen, window or tab with its sound |
 | [`src/lib/quality.ts`](../src/lib/quality.ts) | Codec order, per-viewer resolution and bitrate |
-| [`src/lib/sdp.ts`](../src/lib/sdp.ts) | The two SDP edits Vindo makes (Opus stereo and start bitrate) |
+| [`src/lib/sdp.ts`](../src/lib/sdp.ts) | The SDP edits Vindo makes: Opus stereo, video start bitrate, codec order |
+| [`src/lib/avsync.ts`](../src/lib/avsync.ts) | Lip sync with limits, in place of the browser's own |
 | [`src/lib/share.ts`](../src/lib/share.ts) | Deciding who is sharing |
 | [`src/lib/chat.ts`](../src/lib/chat.ts) | Validating and de-duplicating chat messages |
 | [`src/ui/`](../src/ui) | The page: home, name prompt, room |
@@ -77,11 +79,14 @@ When a viewer learns of a share (from `share` or from the sharer's
 sharer then builds a dedicated `RTCPeerConnection` for that viewer:
 
 1. **Transceivers** are send-only: one video, and one audio if the capture
-   has sound.
-2. **Codec order** comes from `videoCodecOrder` (AV1 first only with a
-   hardware encoder, otherwise VP9, then VP8, AV1, H.264). Nothing is
-   removed, so the viewer's browser can always pick something it decodes.
-   Audio prefers RED over Opus.
+   has sound. They belong to two separate streams, so the browser does not
+   tie their delays together (see [Lip sync](#7-lip-sync)).
+2. **Codec order** comes from `videoCodecOrder`: a hardware encoder first
+   (AV1, then H.265, then H.264, whichever the sharer's machine has, asked
+   through WebCodecs), otherwise VP9, then VP8, AV1, H.264, H.265. Among
+   H.264 variants, High profile goes first. Nothing is removed, so the
+   viewer's browser can always pick something it decodes. Audio prefers
+   RED over Opus.
 3. **Offer** goes to the viewer, which answers. Before applying the answer,
    the sharer edits it (`tuneOpus`, `setVideoStartBitrate`):
    - `stereo=1;sprop-stereo=1`: the answer's Opus line is what tells Chrome
@@ -111,6 +116,25 @@ active        = visible
 Snapping to standard heights means dragging a window around does not
 reconfigure the encoder on every pixel.
 
+### The hardware encoder
+
+Each viewer has their own encoder on the sharer's machine, so encoding is
+paid once per viewer. In software that is expensive: VP9 at 1080p to
+three viewers took two full cores on an M2 MacBook Air; the hardware H.265
+encoder did the same for half a core. But the first hardware encoder a
+browser opens takes about 6 s to produce a frame (about 0.1 s for every
+one after it).
+
+So when someone presses Share, `warmUpEncoder` opens a throwaway
+connection from the page to itself, with the hardware codec and a blank
+picture, while they are still choosing what to share. The share starts at
+once in software (VP9). As soon as the warm-up has produced a frame, the
+sharer renegotiates each viewer's connection with the hardware codec
+first (`Broadcaster.useHardware`); the picture carries on in VP9 until the
+first hardware frame arrives, so there is no gap. Only the sharer warms
+up: while Chrome starts a hardware encoder, it also holds up starting
+decoders, which would delay a viewer's picture.
+
 ## 5. Recovery
 
 - If a viewer's request gets no offer within 4 s, it asks again.
@@ -127,6 +151,39 @@ browser wants a click first, it plays muted and shows *Tap to turn on
 sound*.
 
 `Live` leaves the jitter buffer to WebRTC's own adaptive logic (as little
-delay as the network allows). `Smooth` sets `jitterBufferTarget` to 500 ms
+delay as the network allows). `Smooth` adds 500 ms to `jitterBufferTarget`
 on both audio and video receivers (or `playoutDelayHint` on older Chrome),
 which gives retransmitted packets time to arrive before they are due.
+
+## 7. Lip sync
+
+Browsers line up audio and video from the same stream by holding back
+whichever is ahead, without limit. Measured over an emulated Wi-Fi link,
+that turned every video hiccup into held-back sound: delay crept from about
+100 ms to a second, with seconds of frozen picture. It also holds the
+picture back to match Bluetooth headphones, which take 150-250 ms to play
+sound, and then keeps chasing them.
+
+Vindo sends sound and picture as separate streams, which turns that off,
+and each viewer lines them up itself once a second (`nextHold`):
+
+```
+late = sound jitter buffer + output device latency − picture jitter buffer
+```
+
+(The rest of the path, capture to jitter buffer, takes the same time for
+both within a few milliseconds, measured.) Output latency comes from an
+idle `AudioContext` on the default device.
+
+- Sound up to 60 ms after its picture, or up to 20 ms before it, is left
+  alone: people do not notice it (ITU-R BT.1359), so nothing waits.
+- Sound later than that, lasting 5 s (headphones): the picture is held
+  back, up to 400 ms.
+- Sound earlier than that, lasting 5 s (the picture is recovering lost
+  packets): the sound is held back, but by 100 ms at most. Beyond that the
+  sound stays on time.
+- A hold that is no longer needed is let go of at once.
+
+The holds are applied through `jitterBufferTarget`, in steps of at most
+60 ms per second, on top of the Live or Smooth base. `?sync=native` turns
+this off and restores the browser's own sync, for comparison.

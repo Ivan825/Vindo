@@ -18,7 +18,7 @@ import {
   type QualityPreset,
   type Viewport
 } from '../lib/quality'
-import {orderCodecs, setVideoStartBitrate, tuneOpus} from '../lib/sdp'
+import {orderCodecs, setAudioPacketTime, setVideoStartBitrate, tuneOpus} from '../lib/sdp'
 import {iceToJson, type Signal} from './protocol'
 
 export type LinkState = RTCPeerConnectionState
@@ -43,6 +43,7 @@ const START_BITRATE_KBPS = 1500
 
 export class Broadcaster {
   private links = new Map<string, Link>()
+  private hardware: boolean
 
   constructor(
     readonly stream: MediaStream,
@@ -50,8 +51,26 @@ export class Broadcaster {
     private settings: BroadcastSettings,
     private encoders: EncoderSupport,
     private send: (peerId: string, msg: Signal) => void,
-    private onLinkState: (peerId: string, state: LinkState | null) => void
-  ) {}
+    private onLinkState: (peerId: string, state: LinkState | null) => void,
+    hardwareReady = false
+  ) {
+    this.hardware = hardwareReady
+  }
+
+  /**
+   * The hardware encoder has started: move every viewer over to it. Each
+   * link is renegotiated with the hardware codec first; the picture
+   * continues on the old codec until the new one's first frame.
+   */
+  async useHardware(): Promise<void> {
+    if (this.hardware) return
+    this.hardware = true
+    for (const link of this.links.values()) {
+      setCodecPreferences(link.video, 'video', this.codecOrder())
+      link.codec = null
+      await this.offer(link, false)
+    }
+  }
 
   /** A viewer asked for the stream. A repeat request replaces the old link. */
   async addViewer(peerId: string): Promise<void> {
@@ -61,11 +80,21 @@ export class Broadcaster {
     const videoTrack = this.stream.getVideoTracks()[0]
     const audioTrack = this.stream.getAudioTracks()[0]
 
-    const video = pc.addTransceiver(videoTrack, {direction: 'sendonly', streams: [this.stream]})
+    const lab = config.lab
+    const svc = lab.get('svc')
+    // Picture and sound go as separate streams, so the browser does not
+    // couple their delays; each viewer lines them up itself (lib/avsync).
+    // `?sync=native` restores the browser's own coupling, for comparison.
+    const native = lab.get('sync') === 'native'
+    const video = pc.addTransceiver(videoTrack, {
+      direction: 'sendonly',
+      streams: [native ? this.stream : new MediaStream([videoTrack])],
+      ...(svc ? {sendEncodings: [{scalabilityMode: svc} as RTCRtpEncodingParameters]} : {})
+    })
     setCodecPreferences(video, 'video', this.codecOrder())
     let audio: RTCRtpTransceiver | null = null
     if (audioTrack) {
-      audio = pc.addTransceiver(audioTrack, {direction: 'sendonly', streams: [this.stream]})
+      audio = pc.addTransceiver(audioTrack, {direction: 'sendonly', streams: [native ? this.stream : new MediaStream([audioTrack])]})
       // RED repeats each audio packet inside the next one, so a single lost
       // packet costs no sound at all, for a few extra kb/s.
       setCodecPreferences(audio, 'audio', ['audio/red', 'audio/opus'])
@@ -114,6 +143,10 @@ export class Broadcaster {
       case 'answer': {
         let sdp = tuneOpus(msg.sdp, {stereo: true, maxAverageBitrate: audioBitrate(this.settings.preset)})
         sdp = setVideoStartBitrate(sdp, START_BITRATE_KBPS)
+        // `?ptime=10` asks for 10 ms Opus packets: ~10-15 ms sooner, but
+        // measured at 5% loss, twice the concealed sound of the default 20.
+        const ptime = Number(config.lab.get('ptime'))
+        if (ptime) sdp = setAudioPacketTime(sdp, ptime)
         try {
           await link.pc.setRemoteDescription({type: 'answer', sdp})
         } catch (err) {
@@ -121,6 +154,8 @@ export class Broadcaster {
           return
         }
         for (const c of link.pendingIce.splice(0)) await link.pc.addIceCandidate(c).catch(() => {})
+        // After a renegotiation the codec may have changed.
+        if (!link.codec && link.pc.connectionState === 'connected') void this.detectCodec(link)
         return this.applyEncoding(link)
       }
       case 'ice':
@@ -160,7 +195,10 @@ export class Broadcaster {
   }
 
   private codecOrder(): string[] {
-    const order = videoCodecOrder(this.encoders)
+    // Until the hardware encoder has started, software codecs only.
+    const order = videoCodecOrder(
+      this.hardware ? this.encoders : {av1: false, vp9: false, h264: false, h265: false}
+    )
     const forced = config.codecOverride
     return forced ? [`video/${forced}`, ...order] : order
   }

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {orderCodecs, setVideoStartBitrate, tuneOpus} from '../src/lib/sdp'
+import {orderCodecs, setAudioPacketTime, setVideoStartBitrate, tuneOpus} from '../src/lib/sdp'
 
 const ANSWER = [
   'v=0',
@@ -89,5 +89,32 @@ describe('setVideoStartBitrate', () => {
     expect(out).toContain('a=fmtp:96 profile-id=0;x-google-start-bitrate=1500')
     expect(out).toContain('a=fmtp:97 apt=96\r\n')
     expect(out).toContain('a=rtpmap:98 AV1/90000\r\na=fmtp:98 x-google-start-bitrate=1500')
+  })
+})
+
+describe('setAudioPacketTime', () => {
+  it('adds ptime to the audio section once, after the opus rtpmap', () => {
+    const sdp = ['v=0', 'm=audio 9 X 111 63', 'a=rtpmap:111 opus/48000/2', 'a=ptime:20', 'm=video 9 X 96', 'a=rtpmap:96 VP9/90000', ''].join('\r\n')
+    const out = setAudioPacketTime(sdp, 10)
+    expect(out).toContain('a=rtpmap:111 opus/48000/2\r\na=ptime:10')
+    expect(out.match(/a=ptime/g)).toHaveLength(1)
+  })
+})
+
+describe('orderCodecs, H.264 profiles', () => {
+  it('puts High profile with packetization mode 1 first', () => {
+    const codecs = [
+      {mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f'},
+      {mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640034'},
+      {mimeType: 'video/H264', sdpFmtpLine: 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640034'},
+      {mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=0'}
+    ]
+    const out = orderCodecs(codecs, ['video/H264', 'video/VP9'])
+    expect(out.map(c => c.sdpFmtpLine)).toEqual([
+      codecs[2].sdpFmtpLine,
+      codecs[1].sdpFmtpLine,
+      codecs[0].sdpFmtpLine,
+      codecs[3].sdpFmtpLine
+    ])
   })
 })

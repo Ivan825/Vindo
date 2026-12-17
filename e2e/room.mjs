@@ -114,7 +114,12 @@ async function main() {
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless: !process.env.HEADED,
-    args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream']
+    args: [
+      '--autoplay-policy=no-user-gesture-required',
+      // Test sound goes nowhere (not to the speakers or headphones).
+      '--disable-audio-output',
+      '--use-fake-ui-for-media-stream'
+    ]
   })
 
   const join = async name => {
@@ -219,8 +224,14 @@ async function main() {
       `${(avgRate / 1e6).toFixed(2)} Mb/s, loss ${((last.loss ?? 0) * 100).toFixed(2)}%, rtt ${last.rtt} ms`
   )
   check(delays.length > 10, 'clock stamps decoded from the video')
+  if (process.env.TIMELINE) {
+    const seq = await ben.page.evaluate(() => window.__stats.map(x => `${x.codec}@${x.height}`))
+    console.log(`  codec by second: ${seq.join(' ')}`)
+  }
   const early = stats.find(x => x.bitrate > 0)
-  if (!process.env.CODEC) check(last.codec === 'VP9', `VP9 is chosen by default (got ${last.codec})`)
+  // VP9 in software, or the machine's hardware encoder once it has started.
+  if (!process.env.CODEC)
+    check(['VP9', 'H265', 'H264', 'AV1'].includes(last.codec), `an efficient codec is in use (got ${last.codec})`)
   console.log(`  first second of picture: ${early ? (early.bitrate / 1e6).toFixed(2) : '?'} Mb/s`)
 
   // ---- adaptation: send only what the viewer can see ----

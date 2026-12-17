@@ -1,13 +1,16 @@
 import {describe, expect, it} from 'vitest'
-import {audioBitrate, videoCodecOrder, videoEncoding, type EncodingInput} from '../src/lib/quality'
+import {alignedScale, audioBitrate, hardwareCodec, videoCodecOrder, videoEncoding, type EncodingInput} from '../src/lib/quality'
 
 const base: EncodingInput = {mode: 'motion', preset: 'high', sourceWidth: 1920, sourceHeight: 1080}
 
 describe('videoEncoding', () => {
   it('scales a 1080p capture down to the preset height', () => {
     expect(videoEncoding(base).scaleResolutionDownBy).toBe(1)
-    expect(videoEncoding({...base, preset: 'medium'}).scaleResolutionDownBy).toBe(1.5)
-    expect(videoEncoding({...base, preset: 'low'}).scaleResolutionDownBy).toBe(2.25)
+    expect(videoEncoding({...base, preset: 'medium'}).scaleResolutionDownBy).toBeCloseTo(1.5, 6)
+    // 480 lines of 1920×1080 would be 853.3 wide; an even size close by.
+    const low = videoEncoding({...base, preset: 'low'})
+    expect(Math.abs(low.height - 480)).toBeLessThanOrEqual(4)
+    expect(Math.floor(1920 / low.scaleResolutionDownBy) % 2).toBe(0)
   })
 
   it('never scales up a small source', () => {
@@ -18,7 +21,7 @@ describe('videoEncoding', () => {
     // A 960x540 device-pixel box shows a 16:9 picture at 540 lines.
     const e = videoEncoding({...base, viewport: {w: 960, h: 540, visible: true}})
     expect(e.height).toBe(540)
-    expect(e.scaleResolutionDownBy).toBe(2)
+    expect(e.scaleResolutionDownBy).toBeCloseTo(2, 6)
     expect(e.maxBitrate).toBeLessThan(videoEncoding(base).maxBitrate / 2)
   })
 
@@ -64,13 +67,65 @@ describe('videoEncoding', () => {
   })
 })
 
-describe('videoCodecOrder', () => {
-  it('uses AV1 only with a hardware encoder, VP9 otherwise', () => {
-    expect(videoCodecOrder({av1: true, vp9: false, h264: true})[0]).toBe('video/AV1')
-    expect(videoCodecOrder({av1: false, vp9: false, h264: true})[0]).toBe('video/VP9')
+describe('alignedScale', () => {
+  const sent = (w: number, h: number, target: number) => {
+    const {height, scale} = alignedScale(w, h, target)
+    return {w: Math.floor(w / scale), h: Math.floor(h / scale), height}
+  }
+
+  it('gives even sizes, as the browser will round them', () => {
+    for (const [w, h] of [[1920, 1080], [2560, 1440], [1512, 823], [1437, 913], [3024, 1964]])
+      for (const target of [360, 480, 540, 720, 900, 1080]) {
+        if (target > h) continue
+        const out = sent(w, h, target)
+        expect(out.w % 2, `${w}x${h} → ${target}`).toBe(0)
+        expect(out.h % 2, `${w}x${h} → ${target}`).toBe(0)
+        expect(out.h).toBe(out.height)
+        expect(Math.abs(out.h - target)).toBeLessThanOrEqual(8)
+      }
   })
 
-  it('keeps every codec as a fallback', () => {
-    expect(videoCodecOrder({av1: false, vp9: false, h264: false})).toHaveLength(4)
+  it('keeps standard sizes exact', () => {
+    expect(sent(1920, 1080, 1080)).toMatchObject({w: 1920, h: 1080})
+    expect(sent(1920, 1080, 720)).toMatchObject({w: 1280, h: 720})
+    expect(sent(1920, 1080, 540)).toMatchObject({w: 960, h: 540})
+    expect(sent(1920, 1080, 360)).toMatchObject({w: 640, h: 360})
+  })
+
+  it('fixes 480 lines of a 1080p screen, which would be 853 wide', () => {
+    const out = sent(1920, 1080, 480)
+    expect(out.w % 2).toBe(0)
+    expect(Math.abs(out.h - 480)).toBeLessThanOrEqual(4)
+  })
+
+  it('shrinks an odd-sized shared tab by a line', () => {
+    expect(sent(1512, 823, 1080)).toMatchObject({h: 822})
+  })
+})
+
+describe('videoCodecOrder', () => {
+  const none = {av1: false, vp9: false, h264: false, h265: false}
+
+  it('puts a hardware encoder first', () => {
+    expect(videoCodecOrder({...none, h265: true, h264: true})[0]).toBe('video/H265')
+    expect(videoCodecOrder({...none, h264: true})[0]).toBe('video/H264')
+    expect(videoCodecOrder({...none, av1: true, h265: true})[0]).toBe('video/AV1')
+  })
+
+  it('uses VP9 when everything is software', () => {
+    expect(videoCodecOrder(none)[0]).toBe('video/VP9')
+    expect(hardwareCodec(none)).toBeNull()
+  })
+
+  it('names the hardware codec', () => {
+    expect(hardwareCodec({...none, h265: true})).toBe('video/H265')
+  })
+
+  it('keeps every codec as a fallback, once', () => {
+    for (const hw of [none, {...none, h265: true, h264: true}, {av1: true, vp9: true, h264: true, h265: true}]) {
+      const order = videoCodecOrder(hw)
+      expect(order).toHaveLength(5)
+      expect(new Set(order).size).toBe(5)
+    }
   })
 })

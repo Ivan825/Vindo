@@ -37,7 +37,9 @@ export const config = {
   turnConfigured: turn.length > 0,
   repoUrl: 'https://github.com/Ivan825/Vindo',
   /** `?codec=VP9` (etc.) forces a video codec, for diagnostics. */
-  codecOverride: typeof location !== 'undefined' ? new URLSearchParams(location.search).get('codec') : null
+  codecOverride: typeof location !== 'undefined' ? new URLSearchParams(location.search).get('codec') : null,
+  /** Diagnostic switches from the URL, for measuring alternatives. */
+  lab: typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams()
 }
 
 export function rtcConfig(): RTCConfiguration {

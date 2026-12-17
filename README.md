@@ -44,7 +44,7 @@ link in about a minute, and you send that link to your friends. Copies on
 different sites can still share rooms.
 
 <p align="center">
-  <img src="docs/screenshots/room.png" alt="A Vindo room: Arjun shares a night scene at 1080p, the connection panel shows 30 fps VP9 at 3 Mb/s with no loss, and four friends chat on the right" width="860">
+  <img src="docs/screenshots/room.png" alt="A Vindo room: Arjun shares a night scene at 1080p, the connection panel shows 1080p at 29 fps in hardware-encoded H.264 with no loss, and four friends chat on the right" width="860">
 </p>
 
 > **Early, and working.** Everything listed below is built and covered by
@@ -146,50 +146,60 @@ More detail, including the message protocol: [docs/how-it-works.md](docs/how-it-
 
 ## Latency, quality and bandwidth
 
-Each of these was measured, not assumed. The end-to-end test writes the
-sender's clock into the shared picture as black and white blocks and reads
-it back out of the decoded video on the viewer, so the delay below is the
-whole path: capture, encode, network, jitter buffer and decode.
+Each of these was measured, not assumed. The tests write the sharer's
+clock into the shared picture as black and white blocks, and a beep into
+the sound on every whole second; viewers read both back from what they
+actually play. So the delays below are the whole path: capture, encode,
+network, jitter buffer, decode.
 
-| | Result (Chrome 159, 1080p30 to two viewers) |
+| | Result (Chrome 159, M2 MacBook Air, three viewers) |
 | --- | --- |
-| Time from "share" to first picture | **0.5–0.8 s** |
-| Glass-to-glass delay, median | **43–66 ms** across runs (all on one machine, so add your network's one-way delay) |
-| Packet loss over the run | 0% |
-| Viewer in a normal window | 360–480p at **~1.1 Mb/s**, instead of 1080p at ~5 Mb/s |
-| Viewer in full screen | full **1080p** |
+| Share pressed to first picture | **0.5–0.7 s** |
+| Delay on a clean link, median | picture **~60 ms**, sound **~85 ms** |
+| Delay on Wi-Fi-like jitter and 1% loss | picture **~120 ms**, sound **~117 ms**, no freezes, no creep |
+| Sharer's CPU, 1080p to three viewers | **~50%** of one core with the hardware encoder (software VP9: ~210%) |
+| Viewer in a normal window | 360–480p at **~1.0 Mb/s**, instead of 1080p at ~4.4 Mb/s |
 | Viewer whose tab is hidden | **~230 kb/s**, sound only |
+
+Every network figure comes from [`e2e/bench.mjs`](e2e/bench.mjs), which
+puts each media connection through an emulated network (delay, jitter,
+bursty loss, capacity limits, a shared home upload). Before and after
+numbers, and how to run it: [docs/performance.md](docs/performance.md).
 
 What produces those numbers:
 
+- **Sound and picture are never dragged behind each other.** Browsers
+  lip-sync by holding back whichever stream is ahead, without limit;
+  measured over Wi-Fi-like conditions, that let delay creep from ~100 ms
+  towards a second and stretched the sound while the picture recovered
+  lost packets. Vindo sends them as separate streams and lines them up
+  itself, within limits: the picture waits up to 400 ms for slow
+  (Bluetooth) headphones, the sound waits at most 100 ms for a struggling
+  picture, and small offsets nobody can notice are left alone.
+- **The hardware encoder, without the wait.** Each viewer has their own
+  encoder on the sharer's machine, so encoding is paid per viewer. Vindo
+  uses the machine's hardware encoder (H.265, H.264 or AV1) when there is
+  one. The first one a browser opens takes about 6 s to start, so shares
+  begin instantly in VP9 while it warms up, then switch over seamlessly.
 - **Each viewer gets only the pixels it shows.** Every viewer reports the
   size of its picture in device pixels; the sharer encodes that viewer's
-  copy at the smallest standard height that fills it (360, 480, 540, 720,
-  900 or 1080). Going full screen steps up within a second. Most of the
-  time, this saves more bandwidth than any codec choice.
+  copy at the smallest standard height that fills it, at sizes hardware
+  encoders accept. Going full screen steps up within a second.
 - **Hidden tabs get sound only.** If a viewer switches tabs, the sharer
   stops encoding video for them; it resumes when they come back.
   Picture-in-picture counts as visible.
-- **VP9 first, AV1 when it is free.** Measured on the same setup, H.264
-  took 10.7 s to the first picture and 111 ms glass-to-glass; VP9 took
-  0.7 s and 52 ms. AV1 needs the fewest bits but stalls in software, so
-  Vindo offers it first only when the sharer's machine reports a hardware
-  AV1 encoder. Every codec stays as a fallback, so older browsers still
-  connect.
 - **Bitrate caps follow the codec and the picture size.** A 1080p film is
-  capped at 6 Mb/s in H.264 terms, about 4.5 Mb/s with VP9 and 3.6 Mb/s with
-  AV1, scaled down for smaller pictures. Congestion control picks the actual
-  rate below the cap, moment by moment.
+  capped at 6 Mb/s in H.264 terms, less with more efficient codecs, scaled
+  down for smaller pictures. Congestion control picks the actual rate
+  below the cap, moment by moment.
 - **A sharp start.** WebRTC normally starts at 300 kb/s and climbs for
-  several seconds. Vindo asks Chrome to start at 1.5 Mb/s, so the first
-  second already arrives at about 1.5 Mb/s.
+  several seconds. Vindo asks Chrome to start at 1.5 Mb/s.
 - **Sound that survives loss.** Opus in stereo at up to 112 kb/s, with
   in-band FEC, no silence suppression, and RED, which repeats each packet
-  inside the next, so a single lost packet costs no sound at all.
+  inside the next. At 5% bursty loss, under 1% of the sound had to be
+  concealed.
 - **Lost video is resent, not skipped.** NACK and retransmission repair
-  lost packets; Smooth mode gives them the time to arrive.
-
-Method, raw output and how to reproduce: [docs/performance.md](docs/performance.md).
+  lost packets; Smooth mode gives them more time to arrive.
 
 ## Deploy your own
 

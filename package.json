@@ -19,7 +19,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm test && npm run build",
-    "e2e": "node e2e/room.mjs && node e2e/popout.mjs"
+    "e2e": "node e2e/room.mjs && node e2e/popout.mjs && node e2e/chat-layout.mjs",
+    "bench": "node e2e/bench.mjs"
   },
   "dependencies": {
     "trystero": "0.27.0"

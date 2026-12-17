@@ -10,8 +10,10 @@ export type ViewerStats = {
   loss: number
   /** Round-trip time to the sharer, milliseconds. */
   rtt: number | null
-  /** Average time frames waited in the jitter buffer, milliseconds. */
+  /** Time video frames waited in the jitter buffer over the last interval, ms. */
   buffer: number | null
+  /** Same for audio, ms. */
+  audioBuffer: number | null
   /** True if the connection goes through a TURN relay. */
   relayed: boolean
   codec: string
@@ -22,6 +24,8 @@ export type StatsSample = {
   bytes: number
   videoPackets: number
   videoLost: number
+  /** Jitter buffer totals (seconds, count) per kind, for interval averages. */
+  jb: Record<'audio' | 'video', [number, number]>
 }
 
 type Entry = Record<string, unknown> & {type: string; id: string}
@@ -42,7 +46,7 @@ export function readStats(
   let width = 0
   let height = 0
   let fps = 0
-  let buffer: number | null = null
+  const jb: StatsSample['jb'] = {audio: [0, 0], video: [0, 0]}
   let codec = ''
   let rtt: number | null = null
   let relayed = false
@@ -50,14 +54,14 @@ export function readStats(
   for (const e of byId.values()) {
     if (e.type === 'inbound-rtp') {
       bytes += num(e.bytesReceived)
+      if (e.kind === 'audio' || e.kind === 'video')
+        jb[e.kind] = [num(e.jitterBufferDelay), num(e.jitterBufferEmittedCount)]
       if (e.kind === 'video') {
         videoPackets += num(e.packetsReceived)
         videoLost += num(e.packetsLost)
         width = num(e.frameWidth)
         height = num(e.frameHeight)
         fps = num(e.framesPerSecond)
-        const emitted = num(e.jitterBufferEmittedCount)
-        if (emitted > 0) buffer = Math.round((num(e.jitterBufferDelay) / emitted) * 1000)
         const c = typeof e.codecId === 'string' ? byId.get(e.codecId) : undefined
         if (c && typeof c.mimeType === 'string') codec = c.mimeType.replace(/^video\//i, '')
       }
@@ -70,7 +74,16 @@ export function readStats(
     }
   }
 
-  const sample: StatsSample = {at: now, bytes, videoPackets, videoLost}
+  const sample: StatsSample = {at: now, bytes, videoPackets, videoLost, jb}
+  // Average wait over the last interval, or since the start without one.
+  const wait = (kind: 'audio' | 'video'): number | null => {
+    const [delay, count] = jb[kind]
+    const [d0, c0] = prev?.jb?.[kind] ?? [0, 0]
+    const n = count - c0
+    return n > 0 && delay >= d0 ? Math.round(((delay - d0) / n) * 1000) : null
+  }
+  const buffer = wait('video')
+  const audioBuffer = wait('audio')
   let bitrate = 0
   let loss = 0
   if (prev && now > prev.at) {
@@ -79,7 +92,7 @@ export function readStats(
     const lost = videoLost - prev.videoLost
     if (recv + lost > 0) loss = Math.max(0, lost) / (recv + Math.max(0, lost))
   }
-  return {stats: {width, height, fps, bitrate, loss, rtt, buffer, relayed, codec}, sample}
+  return {stats: {width, height, fps, bitrate, loss, rtt, buffer, audioBuffer, relayed, codec}, sample}
 }
 
 export function formatBitrate(bps: number): string {
