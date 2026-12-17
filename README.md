@@ -72,6 +72,11 @@ needs a desktop browser.
 - **Chat that only lives in the room.** Messages travel peer to peer and
   are held in memory. People who join later do not see earlier messages, and
   leaving or reloading clears them. Links in messages are clickable.
+- **Chat that floats above your film.** The sharer usually watches in
+  another tab. *Pop out* moves the chat into a small always-on-top window
+  (Document Picture-in-Picture, Chrome and Edge), and Vindo offers it the
+  moment you start sharing. While you are in another tab, the tab title
+  counts unread messages.
 - **Live or Smooth.** *Live* plays with as little delay as the connection
   allows. *Smooth* adds half a second of buffer, enough for lost packets to
   be resent before they are due, so a shaky connection stutters less. Vindo

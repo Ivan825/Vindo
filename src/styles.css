@@ -879,7 +879,7 @@ textarea.field:focus {
   min-height: 0;
 }
 
-.side h2 {
+.panel h2 {
   margin: 0;
   font-family: var(--serif);
   font-size: 17px;
@@ -889,7 +889,7 @@ textarea.field:focus {
   gap: 8px;
 }
 
-.side h2 .count {
+.panel h2 .count {
   font-family: var(--font);
   font-size: 13px;
   color: var(--faint);
@@ -994,7 +994,46 @@ textarea.field:focus {
 }
 
 .chat-head {
-  padding: 14px 16px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 4px 16px;
+}
+
+.chat-head .btn {
+  color: var(--muted);
+}
+
+.chat-away {
+  padding: 18px 16px;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  align-content: start;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.chat-away p {
+  margin: 0;
+}
+
+/* The chat on its own in a picture-in-picture window. */
+.pip-body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  background: var(--bg);
+}
+
+.pip-body .chat {
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+}
+
+.pip-body .chat-head .btn {
+  display: none;
 }
 
 .messages {

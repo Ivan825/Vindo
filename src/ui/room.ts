@@ -132,6 +132,20 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
   const sendBtn = h('button', {class: 'btn primary', type: 'submit', 'aria-label': 'Send'}, icon('send'))
   const composer = h('form', {class: 'composer'}, textarea, sendBtn)
 
+  const popBtn = h(
+    'button',
+    {class: 'btn small ghost', title: 'Keep the chat in a small window above every tab', hidden: !('documentPictureInPicture' in window)},
+    icon('popout'),
+    'Pop out'
+  )
+  const chatPanel = h(
+    'section',
+    {class: 'panel chat', 'aria-label': 'Chat'},
+    h('div', {class: 'chat-head'}, h('h2', {text: 'Chat'}), popBtn),
+    messages,
+    composer
+  )
+
   const connEl = h('span', {class: 'conn'})
   const copyBtn = h('button', {class: 'btn small ghost icon-only', title: 'Copy invite link', 'aria-label': 'Copy invite link'}, icon('copy'))
 
@@ -156,13 +170,7 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
           'aside',
           {class: 'side'},
           h('section', {class: 'panel people', 'aria-label': 'People'}, h('h2', null, 'In the room', peopleCount), peopleList),
-          h(
-            'section',
-            {class: 'panel chat', 'aria-label': 'Chat'},
-            h('div', {class: 'chat-head'}, h('h2', {text: 'Chat'})),
-            messages,
-            composer
-          )
+          chatPanel
         )
       )
     )
@@ -658,6 +666,81 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     }
   })
 
+  // ---- chat in its own window (Document Picture-in-Picture) ----
+  //
+  // The sharer usually watches the film in another tab, and cannot see this
+  // one. A picture-in-picture window stays above every tab, so the chat can
+  // live there. Chrome and Edge only; the button is hidden elsewhere.
+
+  type PipApi = {requestWindow: (o: {width: number; height: number}) => Promise<Window>}
+  let pipWindow: Window | null = null
+
+  async function popOutChat() {
+    const api = (window as unknown as {documentPictureInPicture?: PipApi}).documentPictureInPicture
+    if (!api || pipWindow) return
+    let win: Window
+    try {
+      win = await api.requestWindow({width: 380, height: 600})
+    } catch {
+      return
+    }
+    pipWindow = win
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        const style = win.document.createElement('style')
+        style.textContent = Array.from(sheet.cssRules, r => r.cssText).join('\n')
+        win.document.head.append(style)
+      } catch {
+        if (sheet.href) {
+          const link = win.document.createElement('link')
+          link.rel = 'stylesheet'
+          link.href = sheet.href
+          win.document.head.append(link)
+        }
+      }
+    }
+    win.document.title = `Chat · ${roomId}`
+    win.document.body.className = 'pip-body'
+    const placeholder = h(
+      'section',
+      {class: 'panel chat-away'},
+      h('p', {text: 'The chat is in its own window, above your other tabs.'}),
+      h('button', {class: 'btn small', text: 'Bring it back', onclick: () => win.close()})
+    )
+    chatPanel.replaceWith(placeholder)
+    popBtn.hidden = true
+    win.document.body.append(chatPanel)
+    messages.scrollTop = messages.scrollHeight
+    textarea.focus()
+    win.addEventListener('pagehide', () => {
+      placeholder.replaceWith(chatPanel)
+      popBtn.hidden = false
+      pipWindow = null
+      messages.scrollTop = messages.scrollHeight
+    })
+  }
+  popBtn.addEventListener('click', () => void popOutChat())
+
+  // ---- unread count in the tab title while you are elsewhere ----
+
+  let unread = 0
+  let baseTitle = document.title
+  const setTitle = (t: string) => {
+    baseTitle = t
+    document.title = unread ? `(${unread}) ${t}` : t
+  }
+  const markRead = () => {
+    if (document.visibilityState !== 'visible') return
+    unread = 0
+    document.title = baseTitle
+  }
+  document.addEventListener('visibilitychange', markRead)
+  const countUnread = () => {
+    if (document.visibilityState === 'visible' || pipWindow) return
+    unread++
+    document.title = `(${unread}) ${baseTitle}`
+  }
+
   // ---- session events ----
 
   session.on('status', s => {
@@ -681,12 +764,21 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     }
     if (s.kind === 'local' && was !== 'local') void holdWakeLock()
     if (s.kind !== 'local' && was === 'local') releaseWakeLock()
-    document.title = s.kind === 'remote' ? `${s.sharerName} is sharing · Vindo` : `${roomId} · Vindo`
+    setTitle(s.kind === 'remote' ? `${s.sharerName} is sharing · Vindo` : `${roomId} · Vindo`)
+    if (s.kind === 'local' && was !== 'local' && pipWindow === null && 'documentPictureInPicture' in window) {
+      toast('Watching in another tab? Pop the chat out so you can still see it.', {
+        timeout: 12000,
+        action: {label: 'Pop out chat', run: () => void popOutChat()}
+      })
+    }
     renderStage()
     renderPeople()
     wake()
   })
-  session.on('chat', addMessage)
+  session.on('chat', m => {
+    addMessage(m)
+    if (m.from !== session.people()[0].id) countUnread()
+  })
   session.on('system', addSystem)
   session.on('notice', n => toast(n.text, {tone: n.tone, timeout: n.tone === 'warn' ? 9000 : 5000}))
   session.on('stats', s => {

@@ -30,6 +30,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Connection panel (resolution, frame rate, codec, bitrate, delay, loss,
   direct or relayed), viewer health in the people list.
 - Full screen with chat over the picture; keyboard shortcuts.
+- Pop-out chat in an always-on-top window (Document Picture-in-Picture),
+  offered when you start sharing, and an unread count in the tab title.
 - Warm "living room" look in plain CSS with system fonts; phone layout
   with controls under the picture.
 - End-to-end test with three Chrome instances that measures glass-to-glass
