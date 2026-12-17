@@ -35,7 +35,9 @@ export const config = {
   relayUrls: list(env.VITE_RELAY_URLS),
   iceServers: [{urls: stun.length ? stun : DEFAULT_STUN}, ...turn] as RTCIceServer[],
   turnConfigured: turn.length > 0,
-  repoUrl: 'https://github.com/Ivan825/Vindo'
+  repoUrl: 'https://github.com/Ivan825/Vindo',
+  /** `?codec=VP9` (etc.) forces a video codec, for diagnostics. */
+  codecOverride: typeof location !== 'undefined' ? new URLSearchParams(location.search).get('codec') : null
 }
 
 export function rtcConfig(): RTCConfiguration {

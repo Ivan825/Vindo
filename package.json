@@ -18,12 +18,14 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "e2e": "node e2e/room.mjs"
   },
   "dependencies": {
     "trystero": "0.27.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.0",
     "typescript": "7.0.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"

@@ -81,3 +81,42 @@ export function orderCodecs<T extends CodecLike>(codecs: readonly T[], preferred
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map(x => x.c)
 }
+
+const VIDEO_CODECS = /^(vp8|vp9|av1|h264|h265)$/i
+
+/**
+ * Sets Chrome's starting bitrate for video, in kb/s, on every video codec.
+ *
+ * Without it, congestion control starts at 300 kb/s and takes several
+ * seconds to climb, so the first moments of a share are blurry. A higher
+ * start gets a sharp picture sooner; on a slower link the estimate still
+ * drops to fit within the first second.
+ */
+export function setVideoStartBitrate(sdp: string, kbps: number): string {
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n'
+  const lines = sdp.split(eol)
+  const pts = new Set<string>()
+  for (const line of lines) {
+    const m = /^a=rtpmap:(\d+) ([A-Za-z0-9]+)\/90000$/.exec(line)
+    if (m && VIDEO_CODECS.test(m[2])) pts.add(m[1])
+  }
+  if (pts.size === 0) return sdp
+  const wanted = {'x-google-start-bitrate': String(Math.round(kbps))}
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const line of lines) {
+    const m = /^a=fmtp:(\d+) (.*)$/.exec(line)
+    if (m && pts.has(m[1])) {
+      seen.add(m[1])
+      out.push(`a=fmtp:${m[1]} ${mergeParams(m[2], wanted)}`)
+    } else {
+      out.push(line)
+    }
+  }
+  for (const pt of pts) {
+    if (seen.has(pt)) continue
+    const i = out.findIndex(l => l.startsWith(`a=rtpmap:${pt} `))
+    out.splice(i + 1, 0, `a=fmtp:${pt} ${mergeParams('', wanted)}`)
+  }
+  return out.join(eol)
+}

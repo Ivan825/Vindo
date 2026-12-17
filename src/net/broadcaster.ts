@@ -1,13 +1,24 @@
 // The sharer's side: one outgoing media connection per viewer.
 //
 // Every viewer gets its own RTCPeerConnection straight from the sharer. There
-// is no server in the middle, so the path is as short as the network allows,
-// and each connection runs its own congestion control: a viewer on a weak
-// link gets a lower bitrate without slowing down anyone else.
+// is no server in the middle, so the path is as short as the network allows.
+// Each connection also runs its own congestion control and its own encoder
+// settings, which is what lets Vindo fit each copy to its viewer: a friend
+// on a weak link gets a lower bitrate, a friend in a small window gets fewer
+// pixels, a friend who switched tabs gets sound only, and none of that
+// affects anyone else.
 
-import {rtcConfig} from '../config'
-import {audioBitrate, videoCodecOrder, videoEncoding, type ContentMode, type QualityPreset} from '../lib/quality'
-import {orderCodecs, tuneOpus} from '../lib/sdp'
+import {config, rtcConfig} from '../config'
+import {
+  audioBitrate,
+  videoCodecOrder,
+  videoEncoding,
+  type ContentMode,
+  type EncoderSupport,
+  type QualityPreset,
+  type Viewport
+} from '../lib/quality'
+import {orderCodecs, setVideoStartBitrate, tuneOpus} from '../lib/sdp'
 import {iceToJson, type Signal} from './protocol'
 
 export type LinkState = RTCPeerConnectionState
@@ -20,11 +31,15 @@ type Link = {
   pendingIce: RTCIceCandidateInit[]
   restarts: number
   closed: boolean
+  viewport: Viewport | null
+  /** The video codec this viewer's browser picked, once known. */
+  codec: string | null
 }
 
 export type BroadcastSettings = {mode: ContentMode; preset: QualityPreset}
 
 const MAX_ICE_RESTARTS = 3
+const START_BITRATE_KBPS = 1500
 
 export class Broadcaster {
   private links = new Map<string, Link>()
@@ -33,28 +48,40 @@ export class Broadcaster {
     readonly stream: MediaStream,
     readonly sid: string,
     private settings: BroadcastSettings,
+    private encoders: EncoderSupport,
     private send: (peerId: string, msg: Signal) => void,
     private onLinkState: (peerId: string, state: LinkState | null) => void
   ) {}
 
   /** A viewer asked for the stream. A repeat request replaces the old link. */
   async addViewer(peerId: string): Promise<void> {
+    const old = this.links.get(peerId)
     this.removeViewer(peerId, false)
     const pc = new RTCPeerConnection(rtcConfig())
     const videoTrack = this.stream.getVideoTracks()[0]
     const audioTrack = this.stream.getAudioTracks()[0]
 
     const video = pc.addTransceiver(videoTrack, {direction: 'sendonly', streams: [this.stream]})
-    setCodecPreferences(video, 'video', videoCodecOrder(this.settings.mode))
+    setCodecPreferences(video, 'video', this.codecOrder())
     let audio: RTCRtpTransceiver | null = null
     if (audioTrack) {
       audio = pc.addTransceiver(audioTrack, {direction: 'sendonly', streams: [this.stream]})
-      // RED sends each audio packet again inside the next one, so a single
-      // lost packet costs no sound at all.
+      // RED repeats each audio packet inside the next one, so a single lost
+      // packet costs no sound at all, for a few extra kb/s.
       setCodecPreferences(audio, 'audio', ['audio/red', 'audio/opus'])
     }
 
-    const link: Link = {peerId, pc, video, audio, pendingIce: [], restarts: 0, closed: false}
+    const link: Link = {
+      peerId,
+      pc,
+      video,
+      audio,
+      pendingIce: [],
+      restarts: 0,
+      closed: false,
+      viewport: old?.viewport ?? null,
+      codec: null
+    }
     this.links.set(peerId, link)
 
     pc.onicecandidate = e => {
@@ -63,6 +90,7 @@ export class Broadcaster {
     pc.onconnectionstatechange = () => {
       if (link.closed) return
       this.onLinkState(peerId, pc.connectionState)
+      if (pc.connectionState === 'connected') void this.detectCodec(link)
       if (pc.connectionState === 'failed' && link.restarts < MAX_ICE_RESTARTS) {
         link.restarts++
         void this.offer(link, true)
@@ -77,20 +105,28 @@ export class Broadcaster {
     if (msg.t === 'req') return this.addViewer(peerId)
     const link = this.links.get(peerId)
     if (!link) return
-    if (msg.t === 'bye') return this.removeViewer(peerId)
-    if (msg.t === 'answer') {
-      const sdp = tuneOpus(msg.sdp, {stereo: true, maxAverageBitrate: audioBitrate(this.settings.preset)})
-      try {
-        await link.pc.setRemoteDescription({type: 'answer', sdp})
-      } catch (err) {
-        console.warn('[vindo] could not apply answer', err)
-        return
+    switch (msg.t) {
+      case 'bye':
+        return this.removeViewer(peerId)
+      case 'view':
+        link.viewport = {w: msg.w, h: msg.h, visible: msg.visible}
+        return this.applyEncoding(link)
+      case 'answer': {
+        let sdp = tuneOpus(msg.sdp, {stereo: true, maxAverageBitrate: audioBitrate(this.settings.preset)})
+        sdp = setVideoStartBitrate(sdp, START_BITRATE_KBPS)
+        try {
+          await link.pc.setRemoteDescription({type: 'answer', sdp})
+        } catch (err) {
+          console.warn('[vindo] could not apply answer', err)
+          return
+        }
+        for (const c of link.pendingIce.splice(0)) await link.pc.addIceCandidate(c).catch(() => {})
+        return this.applyEncoding(link)
       }
-      for (const c of link.pendingIce.splice(0)) await link.pc.addIceCandidate(c).catch(() => {})
-      await this.applyEncoding(link)
-    } else if (msg.t === 'ice') {
-      if (link.pc.remoteDescription) await link.pc.addIceCandidate(msg.c).catch(() => {})
-      else link.pendingIce.push(msg.c)
+      case 'ice':
+        if (link.pc.remoteDescription) await link.pc.addIceCandidate(msg.c).catch(() => {})
+        else link.pendingIce.push(msg.c)
+        return
     }
   }
 
@@ -104,23 +140,15 @@ export class Broadcaster {
   }
 
   async update(settings: BroadcastSettings): Promise<void> {
-    const codecChanged = settings.mode !== this.settings.mode
     this.settings = settings
-    await Promise.all(
-      Array.from(this.links.values(), async link => {
-        if (codecChanged) {
-          // A new codec order only takes effect after renegotiation.
-          setCodecPreferences(link.video, 'video', videoCodecOrder(settings.mode))
-          await this.offer(link, false)
-        } else {
-          await this.applyEncoding(link)
-        }
-      })
-    )
+    await Promise.all(Array.from(this.links.values(), link => this.applyEncoding(link)))
   }
 
-  viewerIds(): string[] {
-    return Array.from(this.links.keys())
+  /** What each viewer is being sent right now, for display. */
+  sentHeight(peerId: string): number | null {
+    const link = this.links.get(peerId)
+    if (!link) return null
+    return this.encodingFor(link).height
   }
 
   stop(): void {
@@ -129,6 +157,12 @@ export class Broadcaster {
       this.removeViewer(id)
     }
     for (const t of this.stream.getTracks()) t.stop()
+  }
+
+  private codecOrder(): string[] {
+    const order = videoCodecOrder(this.encoders)
+    const forced = config.codecOverride
+    return forced ? [`video/${forced}`, ...order] : order
   }
 
   private async offer(link: Link, iceRestart: boolean): Promise<void> {
@@ -142,14 +176,44 @@ export class Broadcaster {
     }
   }
 
+  /** Reads which codec was negotiated, since its efficiency sets the bitrate cap. */
+  private async detectCodec(link: Link): Promise<void> {
+    for (let i = 0; i < 5 && !link.closed && !link.codec; i++) {
+      try {
+        const report = await link.video.sender.getStats()
+        for (const s of report.values()) {
+          if (s.type === 'outbound-rtp' && s.codecId) {
+            const c = report.get(s.codecId)
+            if (c?.mimeType) link.codec = c.mimeType
+          }
+        }
+      } catch {
+        return
+      }
+      if (!link.codec) await new Promise(r => setTimeout(r, 400))
+    }
+    if (link.codec) await this.applyEncoding(link)
+  }
+
+  private encodingFor(link: Link) {
+    const s = this.stream.getVideoTracks()[0]?.getSettings() ?? {}
+    return videoEncoding({
+      mode: this.settings.mode,
+      preset: this.settings.preset,
+      sourceWidth: s.width ?? 1920,
+      sourceHeight: s.height ?? 1080,
+      viewport: link.viewport,
+      codec: link.codec
+    })
+  }
+
   private async applyEncoding(link: Link): Promise<void> {
     if (link.closed) return
-    const track = this.stream.getVideoTracks()[0]
-    const height = track?.getSettings().height ?? 1080
-    const enc = videoEncoding(this.settings.mode, this.settings.preset, height)
+    const enc = this.encodingFor(link)
 
     await setParams(link.video.sender, p => {
       const e = (p.encodings[0] ??= {}) as RTCRtpEncodingParameters & {networkPriority?: string}
+      e.active = enc.active
       e.maxBitrate = enc.maxBitrate
       e.maxFramerate = enc.maxFramerate
       e.scaleResolutionDownBy = enc.scaleResolutionDownBy
@@ -162,6 +226,8 @@ export class Broadcaster {
       await setParams(link.audio.sender, p => {
         const e = (p.encodings[0] ??= {}) as RTCRtpEncodingParameters & {networkPriority?: string}
         e.maxBitrate = audioBitrate(this.settings.preset)
+        // Sound matters more than picture: a stutter in audio is far more
+        // noticeable than a soft frame.
         e.priority = 'high'
         e.networkPriority = 'high'
       })
@@ -181,6 +247,7 @@ async function setParams(sender: RTCRtpSender, edit: (p: RTCRtpSendParameters) =
     if (!q.encodings?.length) return
     const e = q.encodings[0]
     const want = p.encodings[0]
+    if (want.active !== undefined) e.active = want.active
     e.maxBitrate = want.maxBitrate
     if (want.maxFramerate) e.maxFramerate = want.maxFramerate
     if (want.scaleResolutionDownBy) e.scaleResolutionDownBy = want.scaleResolutionDownBy

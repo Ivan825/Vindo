@@ -26,6 +26,8 @@ export type Signal =
   | {t: 'answer'; sid: string; sdp: string}
   | {t: 'ice'; sid: string; c: IceInit}
   | {t: 'bye'; sid: string}
+  /** Viewer to sharer: the size of my picture in device pixels, and whether it is on screen. */
+  | {t: 'view'; sid: string; w: number; h: number; visible: boolean}
 
 /** What a viewer reports about its own playback, shown in the people list. */
 export type ViewerReport = {
@@ -57,6 +59,18 @@ export function isSignal(x: unknown): x is Signal {
     case 'offer':
     case 'answer':
       return typeof s.sdp === 'string' && s.sdp.length < 100_000
+    case 'view':
+      return (
+        typeof s.w === 'number' &&
+        typeof s.h === 'number' &&
+        Number.isFinite(s.w) &&
+        Number.isFinite(s.h) &&
+        s.w >= 0 &&
+        s.h >= 0 &&
+        s.w < 20000 &&
+        s.h < 20000 &&
+        typeof s.visible === 'boolean'
+      )
     case 'ice':
       return !!s.c && typeof s.c === 'object' && typeof (s.c as IceInit).candidate === 'string'
     default:

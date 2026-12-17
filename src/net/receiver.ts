@@ -35,6 +35,7 @@ export class Receiver extends Emitter<Events> {
   private sample: StatsSample | null = null
   private closed = false
   private latency: LatencyMode
+  private view: {w: number; h: number; visible: boolean} | null = null
 
   constructor(
     readonly sharerId: string,
@@ -64,6 +65,7 @@ export class Receiver extends Emitter<Events> {
         const answer = await this.pc.createAnswer()
         await this.pc.setLocalDescription(answer)
         this.send({t: 'answer', sid: this.sid, sdp: this.pc.localDescription?.sdp ?? answer.sdp ?? ''})
+        this.sendView()
         for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c).catch(() => {})
         if (this.state === 'requesting') this.setState('connecting')
       } catch (err) {
@@ -74,6 +76,23 @@ export class Receiver extends Emitter<Events> {
       if (this.pc?.remoteDescription) await this.pc.addIceCandidate(msg.c).catch(() => {})
       else this.pendingIce.push(msg.c)
     }
+  }
+
+  /**
+   * Tells the sharer how big the picture is on this screen, in device
+   * pixels, and whether it is visible, so it never sends more than that.
+   */
+  setView(w: number, h: number, visible: boolean): void {
+    const next = {w: Math.round(w), h: Math.round(h), visible}
+    const prev = this.view
+    this.view = next
+    if (prev && prev.w === next.w && prev.h === next.h && prev.visible === next.visible) return
+    this.sendView()
+  }
+
+  private sendView(): void {
+    if (!this.view || this.closed || !this.pc) return
+    this.send({t: 'view', sid: this.sid, ...this.view})
   }
 
   setLatency(mode: LatencyMode): void {

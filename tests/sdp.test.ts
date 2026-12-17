@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {orderCodecs, tuneOpus} from '../src/lib/sdp'
+import {orderCodecs, setVideoStartBitrate, tuneOpus} from '../src/lib/sdp'
 
 const ANSWER = [
   'v=0',
@@ -70,5 +70,24 @@ describe('orderCodecs', () => {
 
   it('matches MIME types case-insensitively', () => {
     expect(orderCodecs(codecs, ['video/vp9'])[0].mimeType).toBe('video/VP9')
+  })
+})
+
+describe('setVideoStartBitrate', () => {
+  const sdp = [
+    'm=video 9 UDP/TLS/RTP/SAVPF 96 97 98',
+    'a=rtpmap:96 VP9/90000',
+    'a=fmtp:96 profile-id=0',
+    'a=rtpmap:97 rtx/90000',
+    'a=fmtp:97 apt=96',
+    'a=rtpmap:98 AV1/90000',
+    ''
+  ].join('\r\n')
+
+  it('adds the start bitrate to video codecs, not to RTX', () => {
+    const out = setVideoStartBitrate(sdp, 1500)
+    expect(out).toContain('a=fmtp:96 profile-id=0;x-google-start-bitrate=1500')
+    expect(out).toContain('a=fmtp:97 apt=96\r\n')
+    expect(out).toContain('a=rtpmap:98 AV1/90000\r\na=fmtp:98 x-google-start-bitrate=1500')
   })
 })

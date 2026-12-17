@@ -66,6 +66,10 @@ export function mountRoom(root: HTMLElement, roomId: string): void {
 function enterRoom(root: HTMLElement, roomId: string, name: string): void {
   document.title = `${roomId} · Vindo`
   const session = new Session(roomId, name)
+  // `?debug` exposes the session for tests and troubleshooting.
+  if (new URLSearchParams(location.search).has('debug')) {
+    ;(window as unknown as {vindo: Session}).vindo = session
+  }
   const canShare = canShareScreen()
   const inviteUrl = `${location.origin}${location.pathname}#${roomId}`
 
@@ -717,6 +721,27 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     void wakeLock?.release().catch(() => {})
     wakeLock = null
   }
+
+  // Tell the sharer how many pixels this screen actually shows, and whether
+  // anyone is looking. Debounced: window drags fire many resizes.
+  let viewTimer: ReturnType<typeof setTimeout> | null = null
+  const reportView = () => {
+    if (viewTimer) clearTimeout(viewTimer)
+    viewTimer = setTimeout(() => {
+      const dpr = window.devicePixelRatio || 1
+      const box = stageEl.getBoundingClientRect()
+      const pip = document.pictureInPictureElement === video
+      const visible = pip || document.visibilityState === 'visible'
+      // In picture-in-picture the window size is unknown here; ask for full quality.
+      session.setViewport(pip ? 0 : box.width * dpr, pip ? 0 : box.height * dpr, visible)
+    }, 250)
+  }
+  new ResizeObserver(reportView).observe(stageEl)
+  document.addEventListener('visibilitychange', reportView)
+  document.addEventListener('fullscreenchange', reportView)
+  video.addEventListener('enterpictureinpicture', reportView)
+  video.addEventListener('leavepictureinpicture', reportView)
+  reportView()
 
   window.addEventListener('pagehide', () => void session.leave())
 

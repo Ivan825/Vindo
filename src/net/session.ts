@@ -10,7 +10,7 @@ import {joinRoom, type Room} from 'trystero'
 import {config, rtcConfig} from '../config'
 import {ChatLog, MESSAGE_MAX, validateMessage, type ChatMessage} from '../lib/chat'
 import {cleanName, shortId} from '../lib/ids'
-import type {ContentMode, QualityPreset} from '../lib/quality'
+import {probeEncoders, type ContentMode, type EncoderSupport, type QualityPreset} from '../lib/quality'
 import {isClaim, ShareState, type ShareClaim} from '../lib/share'
 import {health, type ViewerStats} from '../lib/stats'
 import {Broadcaster, type LinkState} from './broadcaster'
@@ -61,6 +61,7 @@ export class Session extends Emitter<Events> {
   private receiver: Receiver | null = null
   private stage: Stage = {kind: 'idle'}
   private latency: LatencyMode = 'live'
+  private viewport: {w: number; h: number; visible: boolean} | null = null
   private sendHello: (h: Hello, target?: string) => void
   private sendChat: (m: ChatMessage) => void
   private sendShare: (m: ShareMsg) => void
@@ -199,6 +200,8 @@ export class Session extends Emitter<Events> {
       for (const t of stream.getTracks()) t.stop()
       return
     }
+    const settings = stream.getVideoTracks()[0]?.getSettings() ?? {}
+    const encoders: EncoderSupport = await probeEncoders(settings.width ?? 1920, settings.height ?? 1080)
     this.closeReceiver()
     this.stopBroadcast(false)
 
@@ -208,6 +211,7 @@ export class Session extends Emitter<Events> {
       stream,
       claim.sid,
       {mode, preset},
+      encoders,
       (peerId, msg) => this.sendSignal(msg, peerId),
       (peerId, state) => {
         const p = this.peers.get(peerId)
@@ -244,6 +248,12 @@ export class Session extends Emitter<Events> {
     applyContentMode(this.broadcaster.stream, mode)
     await this.broadcaster.update({mode, preset})
     this.setStage({...this.stage, mode, preset})
+  }
+
+  /** The size of the picture on this screen, so the sharer sends no more than that. */
+  setViewport(w: number, h: number, visible: boolean): void {
+    this.viewport = {w, h, visible}
+    this.receiver?.setView(w, h, visible)
   }
 
   setLatency(mode: LatencyMode): void {
@@ -342,6 +352,7 @@ export class Session extends Emitter<Events> {
       this.emit('stats', stats)
     })
     this.setStage({kind: 'remote', sharerId: peerId, sharerName: name, stream: null, state: 'requesting'})
+    if (this.viewport) receiver.setView(this.viewport.w, this.viewport.h, this.viewport.visible)
     receiver.start()
     this.emitPeople()
   }
