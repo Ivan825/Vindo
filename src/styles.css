@@ -53,6 +53,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+#app {
+  height: 100%;
+}
+
 body {
   /* One lamp in the corner, embers in the other. Painted once. */
   background:
@@ -478,9 +482,12 @@ textarea.field:focus {
 /* ---- room layout ---------------------------------------------------- */
 
 .room {
+  /* The room is exactly one screen tall; only the chat list scrolls. */
   height: 100%;
+  height: 100dvh;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
 }
 
 .topbar {
@@ -557,6 +564,7 @@ textarea.field:focus {
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 350px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
   padding: 0 20px 20px;
   min-height: 0;
@@ -867,7 +875,7 @@ textarea.field:focus {
 
 .side {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
   min-height: 0;
 }
@@ -990,7 +998,8 @@ textarea.field:focus {
 
 .chat {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
 }
 
 .chat-head {
@@ -1041,6 +1050,7 @@ textarea.field:focus {
   margin: 0;
   padding: 4px 14px 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1181,6 +1191,12 @@ textarea.field:focus {
   .room {
     height: auto;
     min-height: 100%;
+    overflow: visible;
+    grid-template-rows: auto auto;
+  }
+
+  .layout {
+    grid-template-rows: auto;
   }
 
   .topbar {
@@ -1212,6 +1228,7 @@ textarea.field:focus {
 
   .stage .controls {
     position: static;
+    align-self: stretch;
     padding: 8px;
     gap: 6px;
     background: var(--surface);
