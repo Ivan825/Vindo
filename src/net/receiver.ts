@@ -1,0 +1,190 @@
+// The viewer's side: one incoming media connection from the sharer.
+
+import {rtcConfig} from '../config'
+import {readStats, type StatsSample, type ViewerStats} from '../lib/stats'
+import {Emitter} from './emitter'
+import {iceToJson, type Signal} from './protocol'
+
+/**
+ * `live`: the browser's adaptive jitter buffer, as little delay as the
+ * network allows. `smooth`: a fixed extra buffer that absorbs jitter and
+ * leaves time for lost packets to be resent before they are due, at the
+ * cost of being about half a second behind.
+ */
+export type LatencyMode = 'live' | 'smooth'
+export const SMOOTH_BUFFER_MS = 500
+
+export type ReceiverState = 'requesting' | 'connecting' | 'playing' | 'failed'
+
+type Events = {
+  stream: MediaStream
+  state: ReceiverState
+  stats: ViewerStats
+}
+
+const REQUEST_RETRY_MS = 4000
+const RECOVER_AFTER_MS = 8000
+
+export class Receiver extends Emitter<Events> {
+  private pc: RTCPeerConnection | null = null
+  private pendingIce: RTCIceCandidateInit[] = []
+  private stream = new MediaStream()
+  private state: ReceiverState = 'requesting'
+  private timers = new Set<ReturnType<typeof setTimeout>>()
+  private statsTimer: ReturnType<typeof setInterval> | null = null
+  private sample: StatsSample | null = null
+  private closed = false
+  private latency: LatencyMode
+
+  constructor(
+    readonly sharerId: string,
+    readonly sid: string,
+    latency: LatencyMode,
+    private send: (msg: Signal) => void
+  ) {
+    super()
+    this.latency = latency
+  }
+
+  start(): void {
+    this.request()
+    this.statsTimer = setInterval(() => void this.pollStats(), 1000)
+  }
+
+  getState(): ReceiverState {
+    return this.state
+  }
+
+  async onSignal(msg: Signal): Promise<void> {
+    if (this.closed || msg.sid !== this.sid) return
+    if (msg.t === 'offer') {
+      if (!this.pc) this.pc = this.createPc()
+      try {
+        await this.pc.setRemoteDescription({type: 'offer', sdp: msg.sdp})
+        const answer = await this.pc.createAnswer()
+        await this.pc.setLocalDescription(answer)
+        this.send({t: 'answer', sid: this.sid, sdp: this.pc.localDescription?.sdp ?? answer.sdp ?? ''})
+        for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c).catch(() => {})
+        if (this.state === 'requesting') this.setState('connecting')
+      } catch (err) {
+        console.warn('[vindo] could not answer offer', err)
+        this.retryLater()
+      }
+    } else if (msg.t === 'ice') {
+      if (this.pc?.remoteDescription) await this.pc.addIceCandidate(msg.c).catch(() => {})
+      else this.pendingIce.push(msg.c)
+    }
+  }
+
+  setLatency(mode: LatencyMode): void {
+    this.latency = mode
+    if (this.pc) for (const r of this.pc.getReceivers()) applyLatency(r, mode)
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    for (const t of this.timers) clearTimeout(t)
+    if (this.statsTimer) clearInterval(this.statsTimer)
+    if (this.pc) {
+      this.send({t: 'bye', sid: this.sid})
+      this.pc.close()
+    }
+    for (const t of this.stream.getTracks()) t.stop()
+  }
+
+  private request(): void {
+    if (this.closed) return
+    this.send({t: 'req', sid: this.sid})
+    // If no offer arrives (the request was lost while the sharer's
+    // connection was still settling), ask again.
+    this.later(REQUEST_RETRY_MS, () => {
+      if (this.state === 'requesting') this.request()
+    })
+  }
+
+  private createPc(): RTCPeerConnection {
+    const pc = new RTCPeerConnection(rtcConfig())
+    pc.onicecandidate = e => {
+      if (e.candidate && e.candidate.candidate) this.send({t: 'ice', sid: this.sid, c: iceToJson(e.candidate)})
+    }
+    pc.ontrack = e => {
+      applyLatency(e.receiver, this.latency)
+      const src = e.streams[0]
+      const tracks = src ? src.getTracks() : [e.track]
+      for (const t of tracks) {
+        if (!this.stream.getTrackById(t.id)) {
+          for (const old of this.stream.getTracks().filter(o => o.kind === t.kind)) this.stream.removeTrack(old)
+          this.stream.addTrack(t)
+        }
+      }
+      this.emit('stream', this.stream)
+    }
+    pc.onconnectionstatechange = () => {
+      if (this.closed) return
+      const s = pc.connectionState
+      if (s === 'connected') this.setState('playing')
+      else if (s === 'failed') this.retryLater()
+      else if (s === 'disconnected') {
+        // Often recovers by itself within a few seconds; if not, start over.
+        this.later(RECOVER_AFTER_MS, () => {
+          if (!this.closed && pc === this.pc && pc.connectionState !== 'connected') this.retryLater()
+        })
+      }
+    }
+    return pc
+  }
+
+  /** Throws the connection away and asks the sharer for a fresh one. */
+  private retryLater(): void {
+    if (this.closed) return
+    this.setState('failed')
+    this.pc?.close()
+    this.pc = null
+    this.pendingIce = []
+    this.later(1500, () => {
+      if (this.closed) return
+      this.setState('requesting')
+      this.request()
+    })
+  }
+
+  private setState(s: ReceiverState): void {
+    if (this.state === s) return
+    this.state = s
+    this.emit('state', s)
+  }
+
+  private later(ms: number, fn: () => void): void {
+    const t = setTimeout(() => {
+      this.timers.delete(t)
+      fn()
+    }, ms)
+    this.timers.add(t)
+  }
+
+  private async pollStats(): Promise<void> {
+    const pc = this.pc
+    if (!pc || this.closed || pc.connectionState !== 'connected') return
+    try {
+      const report = await pc.getStats()
+      const entries = Array.from(report.values()) as Array<Record<string, unknown> & {type: string; id: string}>
+      const {stats, sample} = readStats(entries, this.sample, performance.now())
+      this.sample = sample
+      this.emit('stats', stats)
+    } catch {
+      // the connection closed while reading
+    }
+  }
+}
+
+function applyLatency(r: RTCRtpReceiver, mode: LatencyMode): void {
+  const target = mode === 'smooth' ? SMOOTH_BUFFER_MS : null
+  const rx = r as unknown as {jitterBufferTarget?: number | null; playoutDelayHint?: number | null}
+  try {
+    if ('jitterBufferTarget' in r) rx.jitterBufferTarget = target
+    else if ('playoutDelayHint' in r) rx.playoutDelayHint = target === null ? null : target / 1000
+  } catch {
+    // not supported in this browser
+  }
+}

@@ -1,0 +1,96 @@
+// Turns RTCStatsReport entries into the numbers a viewer cares about.
+
+export type ViewerStats = {
+  width: number
+  height: number
+  fps: number
+  /** Video + audio, bits per second, over the last interval. */
+  bitrate: number
+  /** Fraction of video packets lost over the last interval, 0 to 1. */
+  loss: number
+  /** Round-trip time to the sharer, milliseconds. */
+  rtt: number | null
+  /** Average time frames waited in the jitter buffer, milliseconds. */
+  buffer: number | null
+  /** True if the connection goes through a TURN relay. */
+  relayed: boolean
+  codec: string
+}
+
+export type StatsSample = {
+  at: number
+  bytes: number
+  videoPackets: number
+  videoLost: number
+}
+
+type Entry = Record<string, unknown> & {type: string; id: string}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+export function readStats(
+  entries: Iterable<Entry>,
+  prev: StatsSample | null,
+  now: number
+): {stats: ViewerStats; sample: StatsSample} {
+  const byId = new Map<string, Entry>()
+  for (const e of entries) byId.set(e.id, e)
+
+  let bytes = 0
+  let videoPackets = 0
+  let videoLost = 0
+  let width = 0
+  let height = 0
+  let fps = 0
+  let buffer: number | null = null
+  let codec = ''
+  let rtt: number | null = null
+  let relayed = false
+
+  for (const e of byId.values()) {
+    if (e.type === 'inbound-rtp') {
+      bytes += num(e.bytesReceived)
+      if (e.kind === 'video') {
+        videoPackets += num(e.packetsReceived)
+        videoLost += num(e.packetsLost)
+        width = num(e.frameWidth)
+        height = num(e.frameHeight)
+        fps = num(e.framesPerSecond)
+        const emitted = num(e.jitterBufferEmittedCount)
+        if (emitted > 0) buffer = Math.round((num(e.jitterBufferDelay) / emitted) * 1000)
+        const c = typeof e.codecId === 'string' ? byId.get(e.codecId) : undefined
+        if (c && typeof c.mimeType === 'string') codec = c.mimeType.replace(/^video\//i, '')
+      }
+    } else if (e.type === 'candidate-pair' && (e.nominated || e.state === 'succeeded')) {
+      if (e.currentRoundTripTime !== undefined && (rtt === null || e.nominated)) {
+        rtt = Math.round(num(e.currentRoundTripTime) * 1000)
+        const local = typeof e.localCandidateId === 'string' ? byId.get(e.localCandidateId) : undefined
+        relayed = local?.candidateType === 'relay'
+      }
+    }
+  }
+
+  const sample: StatsSample = {at: now, bytes, videoPackets, videoLost}
+  let bitrate = 0
+  let loss = 0
+  if (prev && now > prev.at) {
+    bitrate = Math.max(0, ((bytes - prev.bytes) * 8 * 1000) / (now - prev.at))
+    const recv = videoPackets - prev.videoPackets
+    const lost = videoLost - prev.videoLost
+    if (recv + lost > 0) loss = Math.max(0, lost) / (recv + Math.max(0, lost))
+  }
+  return {stats: {width, height, fps, bitrate, loss, rtt, buffer, relayed, codec}, sample}
+}
+
+export function formatBitrate(bps: number): string {
+  if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)} Mb/s`
+  return `${Math.round(bps / 1000)} kb/s`
+}
+
+/** A one-word health rating for the viewer's connection. */
+export function health(s: Pick<ViewerStats, 'loss' | 'rtt' | 'fps'>): 'good' | 'fair' | 'poor' {
+  const rtt = s.rtt ?? 0
+  if (s.loss > 0.05 || rtt > 400 || (s.fps > 0 && s.fps < 10)) return 'poor'
+  if (s.loss > 0.01 || rtt > 150 || (s.fps > 0 && s.fps < 20)) return 'fair'
+  return 'good'
+}

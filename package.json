@@ -1,0 +1,31 @@
+{
+  "name": "vindo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Watch together: one shared screen with sound, plus chat, peer-to-peer in the browser. No accounts, no servers, nothing stored.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ivan825/Vindo.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "trystero": "0.27.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
