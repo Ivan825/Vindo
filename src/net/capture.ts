@@ -1,7 +1,10 @@
 import {CAPTURE_FPS, contentHint, type ContentMode} from '../lib/quality'
 
 export function canShareScreen(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.getDisplayMedia !== 'function') return false
+  // Phones and tablets: Android Chrome defines getDisplayMedia but always
+  // rejects it, so judge by the input device instead.
+  return !matchMedia('(pointer: coarse) and (hover: none)').matches
 }
 
 /**

@@ -39,6 +39,11 @@
   box-sizing: border-box;
 }
 
+/* Author display rules must never beat the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -562,6 +567,7 @@ textarea.field:focus {
 .stage {
   position: relative;
   min-height: 0;
+  min-width: 0;
   border-radius: var(--radius);
   background: #000;
   overflow: hidden;
@@ -578,6 +584,10 @@ textarea.field:focus {
 .stage:fullscreen {
   border-radius: 0;
   border: 0;
+}
+
+.stage:focus {
+  outline: none;
 }
 
 .stage video {
@@ -1139,27 +1149,77 @@ textarea.field:focus {
   }
 
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0 12px 12px;
     gap: 12px;
   }
 
+  /* Phones: the picture on top, controls in a bar under it, not over it. */
   .stage {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .stage video {
     aspect-ratio: 16 / 9;
-    max-height: 62vh;
-    min-height: 220px;
+    height: auto;
+    max-height: 56vh;
+  }
+
+  .stage.is-empty {
+    min-height: 300px;
+  }
+
+  .stage .controls {
+    position: static;
+    padding: 8px;
+    gap: 6px;
+    background: var(--surface);
+    border-top: 1px solid var(--border-soft);
+  }
+
+  .stage.idle-ui .controls {
+    opacity: 1;
+  }
+
+  .stage .controls .btn {
+    height: 36px;
+  }
+
+  .stage .controls .btn.icon-only {
+    width: 36px;
   }
 
   .stage:fullscreen {
-    aspect-ratio: auto;
-    max-height: none;
+    display: grid;
   }
 
+  .stage:fullscreen video {
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
+  }
+
+  .stage:fullscreen .controls {
+    position: absolute;
+    background: linear-gradient(to top, rgba(10, 8, 6, 0.85), rgba(10, 8, 6, 0));
+    border: 0;
+  }
+
+  /* On a phone, chat sits right under the picture; people come after. */
   .side {
+    display: flex;
+    flex-direction: column;
     gap: 12px;
   }
 
-  .people {
+  .side .chat {
+    order: 1;
+  }
+
+  .side .people {
+    order: 2;
     max-height: none;
   }
 

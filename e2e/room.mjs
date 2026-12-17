@@ -193,6 +193,8 @@ async function main() {
     const ev = await ben.page.evaluate(() => window.__events)
     for (const e of ev) console.log(`  +${e.at - t1} ms  ${e.kind} ${e.state ?? ''} stream=${e.stream}`)
   }
+  const overlay = await ben.page.evaluate(() => getComputedStyle(document.querySelector('.stage-empty')).display)
+  check(overlay === 'none', 'the empty-room panel is hidden while a share plays')
   check(watching.every(Boolean), `both viewers see Ana's screen (${((Date.now() - t1) / 1000).toFixed(1)} s to first picture)`)
   const audio = await ben.page.evaluate(() => document.querySelector('video').srcObject.getAudioTracks().length)
   check(audio === 1, 'the shared stream carries audio')
