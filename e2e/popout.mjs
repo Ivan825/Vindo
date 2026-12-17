@@ -23,7 +23,7 @@ const browser = await chromium.launch({executablePath: CHROME, headless: !proces
 try {
   const ctx = await browser.newContext()
   const page = await ctx.newPage()
-  await page.goto(`http://localhost:${PORT}/?debug#popout-${Math.random().toString(36).slice(2, 8)}`)
+  await page.goto(`http://127.0.0.1:${PORT}/?debug#popout-${Math.random().toString(36).slice(2, 8)}`)
   await page.fill('input[aria-label="Your name"]', 'Ana')
   await page.click('button:has-text("Join the room")')
 

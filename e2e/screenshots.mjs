@@ -87,13 +87,13 @@ async function main() {
   }
 
   const landing = await open(1440, 900)
-  await landing.goto(`http://localhost:${PORT}/`)
+  await landing.goto(`http://127.0.0.1:${PORT}/`)
   await sleep(300)
   await landing.screenshot({path: `${OUT}landing.png`})
 
   const join = async (name, w = 1440, h = 900) => {
     const page = await open(w, h)
-    await page.goto(`http://localhost:${PORT}/?debug#${room}`)
+    await page.goto(`http://127.0.0.1:${PORT}/?debug#${room}`)
     if (name === 'Maya') await page.screenshot({path: `${OUT}join.png`})
     await page.fill('input[aria-label="Your name"]', name)
     await page.click('button:has-text("Join the room")')

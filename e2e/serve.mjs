@@ -1,21 +1,11 @@
-// Starts `vite preview` on a port and resolves once it answers, so tests do
-// not race a slow machine (CI runners are slower than a laptop).
+// Serves the production build (dist/) on a port, in-process, through Vite's
+// own preview API: it resolves only once the server is listening, and
+// closing it leaves no stray processes behind (spawning `npx vite preview`
+// and killing it orphaned the real server on Linux CI runners).
 
-import {spawn} from 'node:child_process'
-import {setTimeout as sleep} from 'node:timers/promises'
+import {preview} from 'vite'
 
-export async function serve(port, timeoutMs = 30000) {
-  const proc = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {stdio: 'ignore'})
-  const end = Date.now() + timeoutMs
-  while (Date.now() < end) {
-    try {
-      const res = await fetch(`http://localhost:${port}/`)
-      if (res.ok) return proc
-    } catch {
-      // not up yet
-    }
-    await sleep(200)
-  }
-  proc.kill()
-  throw new Error(`vite preview did not start on port ${port} within ${timeoutMs} ms`)
+export async function serve(port) {
+  const server = await preview({preview: {port, strictPort: true, host: '127.0.0.1'}, logLevel: 'silent'})
+  return {kill: () => void server.close()}
 }
