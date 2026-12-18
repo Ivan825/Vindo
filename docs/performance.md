@@ -27,6 +27,7 @@ per direction:
 | `slow` | 25 ms ± 5 ms, 2.5 Mb/s with a 400 ms queue | 25 ms |
 | `home` | 20 ms ± 6 ms, 0.5% loss; all viewers share one 6 Mb/s upload with a 300 ms queue | 20 ms |
 | `bad` | 60 ms ± 20 ms, 3% loss in bursts of ~3, 1.5 Mb/s, 300 ms queue | 60 ms ± 20 ms, 2% loss |
+| `home-tight` | as `home`, but the shared upload is 3 Mb/s | 20 ms |
 
 Jitter delays packets without reordering them, as a real queue does.
 The sharer and the viewers run in separate Chrome processes.
@@ -151,6 +152,46 @@ to be concealed. Two things that did not help, measured and dropped:
 | Viewer tab hidden | ~227 kb/s (stereo Opus + RED, no video) |
 | Tab shown again | video back within 3 s |
 
+### Loss buffer and recovery
+
+Measured on the same machine on battery in Low Power Mode, one viewer
+(fewer browsers competing for the throttled CPU), hardware H.265 in every
+run, medians of 3 runs of 30 s. `lossbuf=0` is the build without the loss
+buffer.
+
+| Network | Without | With the loss buffer |
+| --- | --- | --- |
+| `wifi` picture p50 / p95 | 113 / 147 ms | 120 / 158 ms (within run-to-run noise) |
+| `wifi` freezes | 0 | 0 |
+| `lossy` picture p50 / p95 | 169 / 249 ms | 233 / 266 ms |
+| `lossy` freezes per 30 s | 3 (784 ms) | **0** |
+| `bad` picture p50 / p95 | 405 / 615 ms | 487 / **572** ms |
+| `bad` frozen time per 30 s | 1327 ms | **797 ms** |
+
+The first version also started on single bad seconds, which cost Wi-Fi
+~50 ms for nothing (0 freezes either way); it now waits for loss to
+average 2% over a few seconds, or for a freeze that comes with loss.
+
+Recovery when every network path dies silently 8 s into a run (`MOVE=8
+NET=good`), time until a frame captured after the cut is on screen:
+
+| | Picture live again |
+| --- | --- |
+| Before (wait for the browser, then start over) | not within the remaining 16 s |
+| ICE restart once Chrome reports `disconnected` | 9.6-12.2 s |
+| **ICE restart once the viewer sees 1.5 s of nothing** | **2.7-2.8 s** (3 of 3 runs) |
+
+The second-by-second trace (`TIMELINE=1`) showed where the time went:
+Chrome took about 8 s to report `disconnected`, and when the path came
+back the sharer flushed 8 s of queued video (22 Mb in one second), which
+the viewer had to discard before a fresh keyframe.
+
+On Low Power Mode itself: with three viewers and the sharer in one
+throttled laptop, runs that stayed on software VP9 froze many times a
+minute even on a clean link, while runs on the hardware encoder were
+smooth. Starting the hardware encoder early matters most on exactly the
+machines that have the least to spare.
+
 ## Reproduce
 
 ```sh
@@ -164,12 +205,15 @@ npm run bench                                  # every network profile, once
 NET=wifi,lossy REPEAT=3 npm run bench          # chosen profiles, repeated
 LAB="sync=native&codec=VP9;" npm run bench     # compare against the old behaviour
 TIMELINE=1 NET=wifi npm run bench              # second-by-second buffers and losses
+MOVE=8 NET=good npm run bench                  # cut every path at 8 s, time the recovery
 ```
 
 `LAB` takes `;`-separated sets of diagnostic URL switches; an empty entry
 is the default build. The switches: `codec=` (force a video codec),
 `sync=native` (the browser's own lip sync), `ptime=` (Opus packet length),
-`svc=` (a scalability mode such as `L1T3`). Other variables: `VIEWERS`,
+`svc=` (a scalability mode such as `L1T3`), `lossbuf=0` (no loss buffer),
+`buf=` (a fixed extra buffer in ms instead), `restart=0` (no ICE restart
+on a stall or `disconnected`). Other variables: `VIEWERS`,
 `BENCH_SECONDS`, `DPR` (device pixel ratio, 2 for 1080p pictures),
 `VERBOSE`, `STARTUP` (frame-by-frame start of a share), `SAME` (all in one
 browser), `HEADED`.

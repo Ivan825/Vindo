@@ -71,6 +71,11 @@ export class Session extends Emitter<Events> {
   private reportTimer: ReturnType<typeof setInterval> | null = null
   private lastStats: ViewerStats | null = null
   private left = false
+  /** This device got its network back: old paths are likely gone, find new ones. */
+  private onOnline = (): void => {
+    this.broadcaster?.restartAll()
+    this.receiver?.askRestart()
+  }
 
   constructor(readonly roomId: string, name: string) {
     super()
@@ -126,6 +131,8 @@ export class Session extends Emitter<Events> {
         console.warn('[vindo] room error', err)
       }
     })
+
+    if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline)
 
     this.emit('status', 'connecting')
     this.selfReady = this.room.getSelf().then(self => {
@@ -272,6 +279,7 @@ export class Session extends Emitter<Events> {
   async leave(): Promise<void> {
     if (this.left) return
     this.left = true
+    if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline)
     if (this.reportTimer) clearInterval(this.reportTimer)
     this.stopBroadcast(true)
     this.closeReceiver()

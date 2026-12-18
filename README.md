@@ -157,6 +157,8 @@ network, jitter buffer, decode.
 | Share pressed to first picture | **0.5–0.7 s** |
 | Delay on a clean link, median | picture **~60 ms**, sound **~85 ms** |
 | Delay on Wi-Fi-like jitter and 1% loss | picture **~120 ms**, sound **~117 ms**, no freezes, no creep |
+| 5% packet loss (one viewer) | **no freezes** (was 3 per 30 s), picture ~230 ms |
+| Every network path cut mid-stream (one viewer) | picture live again in **< 3 s** (was 10-12 s) |
 | Sharer's CPU, 1080p to three viewers | **~50%** of one core with the hardware encoder (software VP9: ~210%) |
 | Viewer in a normal window | 360–480p at **~1.0 Mb/s**, instead of 1080p at ~4.4 Mb/s |
 | Viewer whose tab is hidden | **~230 kb/s**, sound only |
@@ -198,8 +200,16 @@ What produces those numbers:
   in-band FEC, no silence suppression, and RED, which repeats each packet
   inside the next. At 5% bursty loss, under 1% of the sound had to be
   concealed.
-- **Lost video is resent, not skipped.** NACK and retransmission repair
-  lost packets; Smooth mode gives them more time to arrive.
+- **Lost video is resent in time.** NACK and retransmission repair lost
+  packets, and while a link is losing them, each viewer's buffer grows to
+  just over one round trip so the copies arrive before they are due. At 5%
+  loss that took freezes from 3 per 30 s to none, for ~60 ms more delay
+  while the loss lasts; on a clean link it costs nothing.
+- **A changed network is recovered in place.** Browsers take about 8 s to
+  notice a dead connection. Each viewer notices within 1.5 s and the
+  sharer finds a new route without starting over: when every network path
+  was cut mid-stream, the picture was live again in under 3 s, against
+  10-12 s before.
 
 ## Deploy your own
 

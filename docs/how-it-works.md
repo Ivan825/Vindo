@@ -138,10 +138,20 @@ decoders, which would delay a viewer's picture.
 ## 5. Recovery
 
 - If a viewer's request gets no offer within 4 s, it asks again.
-- If the connection fails, the sharer tries an ICE restart (up to three
-  times) and the viewer, after 1.5 s, throws its connection away and asks
-  for a fresh one. A connection that stays `disconnected` for 8 s is treated
-  as failed.
+- If nothing at all arrives for 1.5 s while sound or picture should be
+  flowing, the viewer asks the sharer for an ICE restart (a `restart`
+  signal). Chrome itself takes about 8 s to call such a connection
+  `disconnected`; a laptop that moved networks would otherwise sit frozen
+  all that time while the sharer queued frames it could not send. The
+  restart finds a new route over the existing connection, so the codec,
+  encoder and picture carry on: measured with `MOVE=8` in `e2e/bench.mjs`,
+  the picture is live again 2.7-2.8 s after every path dies, against
+  10-12 s when waiting for the browser.
+- The sharer also restarts ICE by itself after 2 s `disconnected`, on
+  `failed`, and when its own device comes back `online`; at most three
+  restarts per incident, renewed after a quiet minute.
+- A connection still not back 8 s after dropping is thrown away; the
+  viewer asks for a fresh one after 1.5 s.
 - If the sharer leaves or closes the tab, everyone's stage clears.
 
 ## 6. Playback
@@ -151,9 +161,21 @@ browser wants a click first, it plays muted and shows *Tap to turn on
 sound*.
 
 `Live` leaves the jitter buffer to WebRTC's own adaptive logic (as little
-delay as the network allows). `Smooth` adds 500 ms to `jitterBufferTarget`
-on both audio and video receivers (or `playoutDelayHint` on older Chrome),
-which gives retransmitted packets time to arrive before they are due.
+delay as the network allows), plus a loss buffer (`src/lib/lossbuf.ts`):
+a lost video packet is recovered by asking for it again, which takes one
+round trip, and if the copy arrives after its frame is due the picture
+freezes, often until the next keyframe. So while a link is losing packets
+(loss averaging 2% or more over a few seconds, or a freeze together with
+loss), the viewer raises `jitterBufferTarget` on both receivers to the
+round-trip time plus 80 ms, at most 350 ms. It never shrinks while the
+loss lasts, and drains by 25 ms a second once the link has been clean for
+8 s. The fixed buffers that told us the size (3 viewers, sharer in Low
+Power Mode, freezes per 30 s): at 5% loss and an 80 ms round trip, none 11,
++150 ms 3; at 3% loss and 200 ms, none 9, +150 ms 9, +300 ms 3.
+
+`Smooth` adds a fixed 500 ms to `jitterBufferTarget` on both audio and video
+receivers (or `playoutDelayHint` on older Chrome), which covers a resend
+round trip on almost any link, at the cost of being half a second behind.
 
 ## 7. Lip sync
 

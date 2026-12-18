@@ -105,12 +105,15 @@ export async function relay(targetHost, targetPort, down, up, shared) {
   const downPipe = new Pipe(down, shared)
   const upPipe = new Pipe(up)
   let client = null
+  // A dead relay silently drops everything, like a network that is gone.
+  let dead = false
   front.on('message', (msg, rinfo) => {
+    if (dead) return
     client = rinfo
     upPipe.push(msg.length, () => back.send(msg, targetPort, targetHost))
   })
   back.on('message', msg => {
-    if (!client) return
+    if (!client || dead) return
     const c = client
     downPipe.push(msg.length, () => front.send(msg, c.port, c.address))
   })
@@ -118,6 +121,9 @@ export async function relay(targetHost, targetPort, down, up, shared) {
   await new Promise(r => back.bind(0, '0.0.0.0', r))
   return {
     port: front.address().port,
+    kill() {
+      dead = true
+    },
     close() {
       front.close()
       back.close()
@@ -136,5 +142,7 @@ export const PROFILES = {
   lossy: {down: {delay: 30, jitter: 8, loss: 0.05, burst: 2}, up: {delay: 30, jitter: 8, loss: 0.02}},
   slow: {down: {delay: 25, jitter: 5, rate: 2_500_000, queue: 400}, up: {delay: 25}},
   home: {down: {delay: 20, jitter: 6, loss: 0.005}, up: {delay: 20}, uplink: {rate: 6_000_000, queue: 300}},
+  // A weak home upload that cannot carry every viewer at full quality.
+  'home-tight': {down: {delay: 20, jitter: 6, loss: 0.005}, up: {delay: 20}, uplink: {rate: 3_000_000, queue: 300}},
   bad: {down: {delay: 60, jitter: 20, loss: 0.03, burst: 3, rate: 1_500_000, queue: 300}, up: {delay: 60, jitter: 20, loss: 0.02}}
 }

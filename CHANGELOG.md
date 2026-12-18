@@ -17,6 +17,18 @@ follow [Semantic Versioning](https://semver.org/).
   including for Bluetooth headphones. Sound and picture now travel as
   separate streams and each viewer lines them up itself, with limits
   (`src/lib/avsync.ts`).
+- A viewer whose network changed under them (Wi-Fi roaming, a laptop
+  moving to a hotspot) waited about 8 s for the browser to notice, then
+  threw the connection away; the picture took 10-20 s to come back. Each
+  viewer now notices a dead path itself within 1.5 s and the sharer finds
+  a new route in place (an ICE restart), keeping the encoder and picture:
+  back in under 3 s.
+- The picture froze several times a minute on links that lose packets:
+  lost video is resent, but the copy often arrived after the frame was due.
+  While a link is losing packets, each viewer's video buffer now grows to
+  one round trip plus a margin, and drains again once the link is clean
+  (`src/lib/lossbuf.ts`). At 5% loss: 3 freezes per 30 s → 0, for ~60 ms
+  more delay while the loss lasts.
 
 ### Changed
 
@@ -25,12 +37,16 @@ follow [Semantic Versioning](https://semver.org/).
   at a lower bitrate. Shares start in VP9 at once and move to the hardware
   encoder within seconds, after it has been started in the background.
 - The connection panel shows the picture and sound buffers separately.
+- When a link is short of bandwidth, the picture now gives way before the
+  sound (it had the same priority).
 
 ### Added
 
 - `e2e/bench.mjs`: a benchmark under emulated bad networks (delay,
   jitter, bursty loss, capacity limits, a shared home upload) through a
   UDP proxy (`e2e/netem.mjs`), timing both picture and sound end to end.
+  `MOVE=<s>` silently cuts every network path mid-run and times the
+  recovery; a `home-tight` profile shares a 3 Mb/s upload among viewers.
 
 ## 0.1.0 · 2026-12-17
 

@@ -10,6 +10,9 @@
 //
 //   npm run build && node e2e/bench.mjs                 (every profile)
 //   NET=lossy VIEWERS=3 BENCH_SECONDS=40 node e2e/bench.mjs   (one profile)
+//   MOVE=10 NET=good node e2e/bench.mjs   (every network path silently dies
+//     10 s in, as when a laptop moves to another network; prints how long
+//     until the first viewer's picture is live again)
 //
 // Prints, per profile: first picture time; glass-to-glass p50/p95 for the
 // first and last third of the run (so creeping delay shows up); video
@@ -379,8 +382,21 @@ async function run(server, profile, lab) {
     const t1 = Date.now()
     let prev = before
     let sec = 1
+    const move = Number(process.env.MOVE || 0) * 1000
+    let movedAt = 0
+    let recovered = null
     while (Date.now() - t1 < SECONDS * 1000) {
+      if (move && !movedAt && Date.now() - t1 >= move) {
+        movedAt = Date.now()
+        for (const r of relays) r.kill()
+        console.log(`    [${profile}] network moved: ${relays.length} paths cut`)
+      }
       const d = await v1.evaluate(READ_DELAY)
+      // A frame captured after the move has arrived: the picture is live again.
+      if (movedAt && recovered === null && d !== null && d < Date.now() - movedAt - 50) {
+        recovered = Date.now() - movedAt
+        console.log(`    [${profile}] picture live again ${recovered} ms after the move`)
+      }
       if (d !== null) delays.push({at: Date.now() - t1, d})
       else unreadable.push(Date.now() - t1)
       if (process.env.SHOTS) shots.push({at: Date.now() - t1, b: (await v1.screenshot({clip: {x: 300, y: 300, width: 200, height: 120}})).length})

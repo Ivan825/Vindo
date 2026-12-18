@@ -8,6 +8,10 @@ export type ViewerStats = {
   bitrate: number
   /** Fraction of video packets lost over the last interval, 0 to 1. */
   loss: number
+  /** Video packets this viewer asked to have resent over the last interval. */
+  nacks: number
+  /** Times the picture froze over the last interval. */
+  freezes: number
   /** Round-trip time to the sharer, milliseconds. */
   rtt: number | null
   /** Time video frames waited in the jitter buffer over the last interval, ms. */
@@ -24,6 +28,8 @@ export type StatsSample = {
   bytes: number
   videoPackets: number
   videoLost: number
+  nacks: number
+  freezes: number
   /** Jitter buffer totals (seconds, count) per kind, for interval averages. */
   jb: Record<'audio' | 'video', [number, number]>
 }
@@ -43,6 +49,8 @@ export function readStats(
   let bytes = 0
   let videoPackets = 0
   let videoLost = 0
+  let nacks = 0
+  let freezes = 0
   let width = 0
   let height = 0
   let fps = 0
@@ -59,6 +67,8 @@ export function readStats(
       if (e.kind === 'video') {
         videoPackets += num(e.packetsReceived)
         videoLost += num(e.packetsLost)
+        nacks += num(e.nackCount)
+        freezes += num(e.freezeCount)
         width = num(e.frameWidth)
         height = num(e.frameHeight)
         fps = num(e.framesPerSecond)
@@ -74,7 +84,7 @@ export function readStats(
     }
   }
 
-  const sample: StatsSample = {at: now, bytes, videoPackets, videoLost, jb}
+  const sample: StatsSample = {at: now, bytes, videoPackets, videoLost, nacks, freezes, jb}
   // Average wait over the last interval, or since the start without one.
   const wait = (kind: 'audio' | 'video'): number | null => {
     const [delay, count] = jb[kind]
@@ -86,13 +96,17 @@ export function readStats(
   const audioBuffer = wait('audio')
   let bitrate = 0
   let loss = 0
+  let nackDelta = 0
+  let freezeDelta = 0
   if (prev && now > prev.at) {
+    nackDelta = Math.max(0, nacks - (prev.nacks ?? 0))
+    freezeDelta = Math.max(0, freezes - (prev.freezes ?? 0))
     bitrate = Math.max(0, ((bytes - prev.bytes) * 8 * 1000) / (now - prev.at))
     const recv = videoPackets - prev.videoPackets
     const lost = videoLost - prev.videoLost
     if (recv + lost > 0) loss = Math.max(0, lost) / (recv + Math.max(0, lost))
   }
-  return {stats: {width, height, fps, bitrate, loss, rtt, buffer, audioBuffer, relayed, codec}, sample}
+  return {stats: {width, height, fps, bitrate, loss, nacks: nackDelta, freezes: freezeDelta, rtt, buffer, audioBuffer, relayed, codec}, sample}
 }
 
 export function formatBitrate(bps: number): string {

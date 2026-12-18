@@ -26,6 +26,8 @@ export type Signal =
   | {t: 'answer'; sid: string; sdp: string}
   | {t: 'ice'; sid: string; c: IceInit}
   | {t: 'bye'; sid: string}
+  /** Viewer to sharer: the connection dropped; find a new network path, keep everything else. */
+  | {t: 'restart'; sid: string}
   /** Viewer to sharer: the size of my picture in device pixels, and whether it is on screen. */
   | {t: 'view'; sid: string; w: number; h: number; visible: boolean}
 
@@ -55,6 +57,7 @@ export function isSignal(x: unknown): x is Signal {
   switch (s.t) {
     case 'req':
     case 'bye':
+    case 'restart':
       return true
     case 'offer':
     case 'answer':

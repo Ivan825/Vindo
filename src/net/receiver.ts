@@ -2,6 +2,7 @@
 
 import {config, rtcConfig} from '../config'
 import {nextHold, type SyncHold} from '../lib/avsync'
+import {nextLossBuffer, type LossBuffer} from '../lib/lossbuf'
 import {readStats, type StatsSample, type ViewerStats} from '../lib/stats'
 import {Emitter} from './emitter'
 import {iceToJson, type Signal} from './protocol'
@@ -24,6 +25,16 @@ type Events = {
 }
 
 const REQUEST_RETRY_MS = 4000
+/** Disconnected this long: ask the sharer for a new network path. */
+const RESTART_AFTER_MS = 2000
+/**
+ * Nothing at all arriving for this long, while sound or picture should be
+ * flowing, means the path is dead. Measured with e2e/bench.mjs (MOVE=8):
+ * Chrome itself takes ~8 s to call such a connection disconnected, and
+ * the sharer's queue of unsent frames grows all that time.
+ */
+const STALL_MS = 1500
+/** Still not back this long after dropping: start over with a new connection. */
 const RECOVER_AFTER_MS = 8000
 
 export class Receiver extends Emitter<Events> {
@@ -38,6 +49,9 @@ export class Receiver extends Emitter<Events> {
   private latency: LatencyMode
   private view: {w: number; h: number; visible: boolean} | null = null
   private hold: SyncHold = {video: 0, audio: 0}
+  private lossBuffer: LossBuffer = {ms: 0, lastLoss: null}
+  /** When media last arrived, ms (performance.now()); null before the first. */
+  private lastMedia: number | null = null
 
   constructor(
     readonly sharerId: string,
@@ -105,10 +119,13 @@ export class Receiver extends Emitter<Events> {
   /** Jitter buffer targets: the chosen mode plus the lip-sync hold. */
   private applyTargets(): void {
     if (!this.pc) return
-    const base = this.latency === 'smooth' ? SMOOTH_BUFFER_MS : 0
+    // Smooth mode's fixed buffer already covers a resend round trip.
+    const base = this.latency === 'smooth' ? SMOOTH_BUFFER_MS : this.lossBuffer.ms
     for (const r of this.pc.getReceivers()) {
       const kind = r.track?.kind
       if (kind !== 'audio' && kind !== 'video') continue
+      // The sound waits as long as the picture's loss buffer too, so lips
+      // stay matched; the lip-sync holds then fine-tune around that.
       setTarget(r, base + this.hold[kind])
     }
   }
@@ -158,13 +175,29 @@ export class Receiver extends Emitter<Events> {
       if (s === 'connected') this.setState('playing')
       else if (s === 'failed') this.retryLater()
       else if (s === 'disconnected') {
-        // Often recovers by itself within a few seconds; if not, start over.
+        // A short blip recovers by itself. If it lasts, the network has
+        // probably changed (Wi-Fi roaming, a new hotspot): ask the sharer
+        // to find a new path, which keeps the codec and picture. If even
+        // that fails, start over.
+        this.later(RESTART_AFTER_MS, () => {
+          if (!this.closed && pc === this.pc && pc.connectionState === 'disconnected') this.askRestart()
+        })
         this.later(RECOVER_AFTER_MS, () => {
           if (!this.closed && pc === this.pc && pc.connectionState !== 'connected') this.retryLater()
         })
       }
     }
     return pc
+  }
+
+  /**
+   * Asks the sharer for an ICE restart. Also called when this device's
+   * network comes back, since the old path is then usually gone.
+   */
+  askRestart(stalled = false): void {
+    if (this.closed || !this.pc || (!stalled && this.pc.connectionState === 'connected')) return
+    if (config.lab.get('restart') === '0') return
+    this.send({t: 'restart', sid: this.sid})
   }
 
   /** Throws the connection away and asks the sharer for a fresh one. */
@@ -195,6 +228,24 @@ export class Receiver extends Emitter<Events> {
     this.timers.add(t)
   }
 
+  /**
+   * Notices a dead path long before the browser does. Sound arrives 50
+   * times a second, and a visible picture at least every second or so, so a
+   * silence of STALL_MS means the network under the connection has gone.
+   */
+  private checkStall(bitrate: number): void {
+    const now = performance.now()
+    const expecting = this.view?.visible !== false || this.stream.getAudioTracks().length > 0
+    if (bitrate > 0 || !expecting) {
+      this.lastMedia = now
+      return
+    }
+    if (this.lastMedia !== null && now - this.lastMedia >= STALL_MS) {
+      this.lastMedia = now
+      this.askRestart(true)
+    }
+  }
+
   private async pollStats(): Promise<void> {
     const pc = this.pc
     if (!pc || this.closed || pc.connectionState !== 'connected') return
@@ -204,6 +255,18 @@ export class Receiver extends Emitter<Events> {
       const {stats, sample} = readStats(entries, this.sample, performance.now())
       this.sample = sample
       this.emit('stats', stats)
+      this.checkStall(stats.bitrate)
+      let changed = false
+      // `?lossbuf=0` turns the loss buffer off; `?buf=N` fixes it at N ms.
+      const fixed = config.lab.get('buf')
+      const next =
+        fixed !== null
+          ? {ms: Number(fixed) || 0, lastLoss: null}
+          : config.lab.get('lossbuf') === '0'
+            ? this.lossBuffer
+            : nextLossBuffer(this.lossBuffer, {freezes: stats.freezes, nacks: stats.nacks, loss: stats.loss, rtt: stats.rtt, now: performance.now()})
+      if (next.ms !== this.lossBuffer.ms) changed = true
+      this.lossBuffer = next
       if (stats.buffer !== null && stats.audioBuffer !== null && !config.lab.has('sync')) {
         const next = nextHold(this.hold, {
           videoBuffer: stats.buffer,
@@ -212,9 +275,10 @@ export class Receiver extends Emitter<Events> {
         })
         if (next.video !== this.hold.video || next.audio !== this.hold.audio) {
           this.hold = next
-          this.applyTargets()
+          changed = true
         }
       }
+      if (changed) this.applyTargets()
     } catch {
       // the connection closed while reading
     }

@@ -30,6 +30,8 @@ type Link = {
   audio: RTCRtpTransceiver | null
   pendingIce: RTCIceCandidateInit[]
   restarts: number
+  /** When the last ICE restart was started, ms. */
+  restartedAt: number
   closed: boolean
   viewport: Viewport | null
   /** The video codec this viewer's browser picked, once known. */
@@ -39,6 +41,18 @@ type Link = {
 export type BroadcastSettings = {mode: ContentMode; preset: QualityPreset}
 
 const MAX_ICE_RESTARTS = 3
+/**
+ * How long a link may stay disconnected before it looks for a new network
+ * path. Short blips (a burst of loss, a busy Wi-Fi) recover by themselves
+ * within a second or two; a changed network (Wi-Fi roaming, a laptop moving
+ * to a hotspot) never does, and an ICE restart finds the new route in about
+ * a round trip of signalling while keeping the encoder, codec and picture.
+ */
+const RESTART_AFTER_MS = 2000
+/** Restart requests closer together than this are the same incident. */
+const RESTART_GAP_MS = 4000
+/** After this long without trouble, the restart allowance is renewed. */
+const RESTART_RESET_MS = 60_000
 const START_BITRATE_KBPS = 1500
 
 export class Broadcaster {
@@ -107,6 +121,7 @@ export class Broadcaster {
       audio,
       pendingIce: [],
       restarts: 0,
+      restartedAt: 0,
       closed: false,
       viewport: old?.viewport ?? null,
       codec: null
@@ -119,10 +134,16 @@ export class Broadcaster {
     pc.onconnectionstatechange = () => {
       if (link.closed) return
       this.onLinkState(peerId, pc.connectionState)
-      if (pc.connectionState === 'connected') void this.detectCodec(link)
-      if (pc.connectionState === 'failed' && link.restarts < MAX_ICE_RESTARTS) {
-        link.restarts++
-        void this.offer(link, true)
+      const s = pc.connectionState
+      if (s === 'connected') {
+        link.restarts = 0
+        void this.detectCodec(link)
+      } else if (s === 'failed') {
+        this.restartIce(link)
+      } else if (s === 'disconnected') {
+        setTimeout(() => {
+          if (!link.closed && pc.connectionState === 'disconnected') this.restartIce(link)
+        }, RESTART_AFTER_MS)
       }
     }
     this.onLinkState(peerId, 'new')
@@ -137,6 +158,8 @@ export class Broadcaster {
     switch (msg.t) {
       case 'bye':
         return this.removeViewer(peerId)
+      case 'restart':
+        return this.restartIce(link)
       case 'view':
         link.viewport = {w: msg.w, h: msg.h, visible: msg.visible}
         return this.applyEncoding(link)
@@ -192,6 +215,23 @@ export class Broadcaster {
       this.removeViewer(id)
     }
     for (const t of this.stream.getTracks()) t.stop()
+  }
+
+  /** The network changed under every link at once (laptop moved networks). */
+  restartAll(): void {
+    for (const link of this.links.values()) if (link.pc.connectionState !== 'connected') this.restartIce(link)
+  }
+
+  /** Looks for a new network path for one viewer, keeping the media as is. */
+  private restartIce(link: Link): void {
+    // `?restart=0` leaves recovery to the viewer starting over, as before.
+    if (config.lab.get('restart') === '0' && link.pc.connectionState !== 'failed') return
+    const now = Date.now()
+    if (now - link.restartedAt > RESTART_RESET_MS) link.restarts = 0
+    if (link.closed || link.restarts >= MAX_ICE_RESTARTS || now - link.restartedAt < RESTART_GAP_MS) return
+    link.restarts++
+    link.restartedAt = now
+    void this.offer(link, true)
   }
 
   private codecOrder(): string[] {
@@ -255,7 +295,9 @@ export class Broadcaster {
       e.maxBitrate = enc.maxBitrate
       e.maxFramerate = enc.maxFramerate
       e.scaleResolutionDownBy = enc.scaleResolutionDownBy
-      e.priority = 'high'
+      // Below the sound's 'high', so when the link is short the picture
+      // gives way first. Both are marked urgent on the network.
+      e.priority = 'medium'
       e.networkPriority = 'high'
       ;(p as RTCRtpSendParameters & {degradationPreference?: string}).degradationPreference =
         enc.degradationPreference
