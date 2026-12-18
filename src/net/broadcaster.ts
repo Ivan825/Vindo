@@ -19,6 +19,7 @@ import {
   type Viewport
 } from '../lib/quality'
 import {initialBudget, nextBudget, shares, type LinkSample} from '../lib/budget'
+import {readSendStats, type SendSample, type SendStats} from '../lib/stats'
 import {orderCodecs, setAudioPacketTime, setVideoStartBitrate, tuneOpus} from '../lib/sdp'
 import {iceToJson, type Signal} from './protocol'
 
@@ -39,6 +40,8 @@ type Link = {
   codec: string | null
   /** Video bytes sent so far and when, for the send rate. */
   sent: {bytes: number; at: number} | null
+  /** The last reading for the connection panel. */
+  shown: SendSample | null
   /** This viewer's part of the shared upload budget, bps; null when not limited. */
   share: number | null
 }
@@ -58,6 +61,7 @@ const RESTART_AFTER_MS = 2000
 const RESTART_GAP_MS = 4000
 /** After this long without trouble, the restart allowance is renewed. */
 const RESTART_RESET_MS = 60_000
+const STALE_READING_MS = 5000
 const START_BITRATE_KBPS = 1500
 
 /** No viewer's picture is squeezed below this by the shared budget, bps. */
@@ -137,6 +141,7 @@ export class Broadcaster {
       viewport: old?.viewport ?? null,
       codec: null,
       sent: null,
+      shown: null,
       share: null
     }
     this.links.set(peerId, link)
@@ -220,6 +225,26 @@ export class Broadcaster {
     const link = this.links.get(peerId)
     if (!link) return null
     return this.encodingFor(link).height
+  }
+
+  /** What each connected viewer is being sent, for the connection panel. */
+  async stats(): Promise<{peerId: string; stats: SendStats}[]> {
+    const out: {peerId: string; stats: SendStats}[] = []
+    for (const link of this.links.values()) {
+      if (link.closed || link.pc.connectionState !== 'connected') continue
+      try {
+        const report = await link.pc.getStats()
+        const now = performance.now()
+        // A reading from when the panel was last open says nothing about now.
+        const prev = link.shown && now - link.shown.at < STALE_READING_MS ? link.shown : null
+        const {stats, sample} = readSendStats(report.values(), prev, now)
+        link.shown = sample
+        out.push({peerId: link.peerId, stats})
+      } catch {
+        // The link closed while it was being read.
+      }
+    }
+    return out
   }
 
   stop(): void {

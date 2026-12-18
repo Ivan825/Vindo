@@ -71,7 +71,8 @@ needs a desktop browser.
 | <kbd>F</kbd> or double-click | Full screen. Chat messages float over the picture |
 | <kbd>Enter</kbd> | Jump to the chat box (in full screen, opens one over the picture) |
 | <kbd>M</kbd> | Mute or unmute |
-| <kbd>I</kbd> | Connection details: resolution, frame rate, codec, bitrate, delay, loss, route |
+| <kbd>C</kbd> | In full screen, hide or show the chat messages over the picture |
+| <kbd>I</kbd> | Connection details: resolution, frame rate, codec, bitrate, delay, loss, route. The sharer sees them for every viewer |
 
 ## What you get
 

@@ -109,6 +109,63 @@ export function readStats(
   return {stats: {width, height, fps, bitrate, loss, nacks: nackDelta, freezes: freezeDelta, rtt, buffer, audioBuffer, relayed, codec}, sample}
 }
 
+/** What one viewer is being sent, as the sharer's browser measures it. */
+export type SendStats = {
+  width: number
+  height: number
+  fps: number
+  /** Video + audio, bits per second, since the previous reading; null on the first. */
+  bitrate: number | null
+  /** Fraction of video packets this viewer reports lost, 0 to 1. */
+  loss: number
+  rtt: number | null
+  relayed: boolean
+  codec: string
+  /** False while the picture is off because nobody is looking at it. */
+  picture: boolean
+  /** Frames per second coming out of the capture itself. */
+  captureFps: number
+}
+
+export type SendSample = {at: number; bytes: number}
+
+export function readSendStats(
+  entries: Iterable<Entry>,
+  prev: SendSample | null,
+  now: number
+): {stats: SendStats; sample: SendSample} {
+  const byId = new Map<string, Entry>()
+  for (const e of entries) byId.set(e.id, e)
+  const stats: SendStats = {
+    width: 0, height: 0, fps: 0, bitrate: null, loss: 0, rtt: null, relayed: false, codec: '', picture: true, captureFps: 0
+  }
+  let bytes = 0
+  for (const e of byId.values()) {
+    if (e.type === 'outbound-rtp') {
+      bytes += num(e.bytesSent)
+      if (e.kind !== 'video') continue
+      stats.width = num(e.frameWidth)
+      stats.height = num(e.frameHeight)
+      stats.fps = num(e.framesPerSecond)
+      stats.picture = e.active !== false
+      const c = typeof e.codecId === 'string' ? byId.get(e.codecId) : undefined
+      if (c && typeof c.mimeType === 'string') stats.codec = c.mimeType.replace(/^video\//i, '')
+    } else if (e.type === 'remote-inbound-rtp' && e.kind === 'video') {
+      stats.loss = Math.max(0, num(e.fractionLost))
+    } else if (e.type === 'media-source' && e.kind === 'video') {
+      stats.captureFps = num(e.framesPerSecond)
+    } else if (e.type === 'candidate-pair' && (e.nominated || e.state === 'succeeded')) {
+      if (e.currentRoundTripTime !== undefined && (stats.rtt === null || e.nominated)) {
+        stats.rtt = Math.round(num(e.currentRoundTripTime) * 1000)
+        const local = typeof e.localCandidateId === 'string' ? byId.get(e.localCandidateId) : undefined
+        stats.relayed = local?.candidateType === 'relay'
+      }
+    }
+  }
+  if (prev && now > prev.at) stats.bitrate = Math.max(0, ((bytes - prev.bytes) * 8 * 1000) / (now - prev.at))
+  return {stats, sample: {at: now, bytes}}
+}
+
 export function formatBitrate(bps: number): string {
   if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)} Mb/s`
   return `${Math.round(bps / 1000)} kb/s`

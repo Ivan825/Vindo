@@ -2,7 +2,7 @@ import type {ChatMessage} from '../lib/chat'
 import {MESSAGE_MAX} from '../lib/chat'
 import {cleanName, NAME_MAX} from '../lib/ids'
 import {PRESET_LABEL, type ContentMode, type QualityPreset} from '../lib/quality'
-import {formatBitrate, health, type ViewerStats} from '../lib/stats'
+import {formatBitrate, health, type SendStats, type ViewerStats} from '../lib/stats'
 import {canShareScreen, surfaceLabel} from '../net/capture'
 import type {LatencyMode} from '../net/receiver'
 import {Session, type Person, type RoomStatus, type Stage} from '../net/session'
@@ -13,6 +13,7 @@ import {toast} from './toast'
 const NAME_KEY = 'vindo:name'
 const VOLUME_KEY = 'vindo:volume'
 const LATENCY_KEY = 'vindo:latency'
+const FS_CHAT_KEY = 'vindo:fullscreen-chat'
 
 /** Asks for a display name, then joins. */
 export function mountRoom(root: HTMLElement, roomId: string): void {
@@ -84,6 +85,9 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
   let muted = false
   let soundBlocked = false
   let showStats = false
+  let pollingSent = false
+  // Whether chat messages float over the picture in full screen.
+  let fsMessages = store(FS_CHAT_KEY) !== 'off'
   let lastStats: ViewerStats | null = null
   let poorSeconds = 0
   let suggestedSmooth = false
@@ -300,14 +304,29 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     li.append(text)
     addItem(li)
 
-    // Over the picture while full screen.
-    if (document.fullscreenElement === stageEl) {
-      const bubble = h('div', {class: 'fs-msg'}, h('b', {text: mine ? 'You' : m.name, style: `color:${colorFor(m.from)}`}), m.text)
-      fsChat.insertBefore(bubble, fsForm)
-      while (fsChat.querySelectorAll('.fs-msg').length > 5) fsChat.querySelector('.fs-msg')?.remove()
-      setTimeout(() => bubble.classList.add('gone'), 8000)
-      setTimeout(() => bubble.remove(), 8700)
+    // Over the picture while full screen. With messages turned off, your own
+    // still shows, so you know it was sent.
+    if (fsMessages || mine) {
+      floatOver(8000, h('b', {text: mine ? 'You' : m.name, style: `color:${colorFor(m.from)}`}), m.text)
     }
+  }
+
+  function floatOver(ms: number, ...content: (Node | string)[]) {
+    if (document.fullscreenElement !== stageEl) return
+    const bubble = h('div', {class: 'fs-msg'}, ...content)
+    fsChat.insertBefore(bubble, fsForm)
+    while (fsChat.querySelectorAll('.fs-msg').length > 5) fsChat.querySelector('.fs-msg')?.remove()
+    setTimeout(() => bubble.classList.add('gone'), ms)
+    setTimeout(() => bubble.remove(), ms + 700)
+  }
+
+  function toggleFsMessages() {
+    fsMessages = !fsMessages
+    store(FS_CHAT_KEY, fsMessages ? 'on' : 'off')
+    for (const el of fsChat.querySelectorAll('.fs-msg')) el.remove()
+    floatOver(2500, fsMessages ? 'Chat messages will show here.' : 'Chat messages hidden. Press C to show them again.')
+    renderControls()
+    wake()
   }
 
   function addSystem(text: string) {
@@ -406,10 +425,8 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     stageEl.classList.toggle('is-empty', stage.kind === 'idle')
     center.replaceChildren()
     pillArea.replaceChildren()
-    if (stage.kind !== 'remote') {
-      healthArea.replaceChildren()
-      statsPanel.hidden = true
-    }
+    if (stage.kind !== 'remote') healthArea.replaceChildren()
+    renderStats()
 
     if (stage.kind === 'idle') {
       if (video.srcObject) video.srcObject = null
@@ -549,7 +566,6 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
         void session.updateShare(mode, preset)
       })
       left.append(select)
-      right.append(ctrlButton(document.fullscreenElement ? 'exitFull' : 'full', 'Full screen (F)', toggleFullscreen))
     } else if (stage.kind === 'remote') {
       if (canShare) left.append(h('button', {class: 'btn', onclick: startShare, disabled: starting, title: 'Take over and share your screen'}, icon('share'), h('span', {class: 'hide-sm', text: 'Share instead'})))
       const range = h('input', {type: 'range', min: '0', max: '1', step: '0.05', value: String(muted ? 0 : volume), 'aria-label': 'Volume'})
@@ -572,15 +588,21 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
             ['smooth', 'Smooth', 'Adds half a second of buffer so a shaky connection stutters less']
           ],
           setLatency
-        ),
-        ctrlButton('info', 'Connection details (I)', () => {
-          showStats = !showStats
-          renderStats()
-        }),
-        ctrlButton('chat', 'Chat (Enter)', openFsChat, 'fs-only'),
-        ctrlButton(document.fullscreenElement ? 'exitFull' : 'full', 'Full screen (F)', toggleFullscreen)
+        )
       )
     }
+    // The same for the sharer and the viewers.
+    right.append(
+      ctrlButton('info', 'Connection details (I)', toggleStats),
+      ctrlButton('chat', 'Chat (Enter)', openFsChat, 'fs-only'),
+      ctrlButton(
+        fsMessages ? 'bell' : 'bellOff',
+        fsMessages ? 'Hide chat messages (C)' : 'Show chat messages (C)',
+        toggleFsMessages,
+        'fs-only'
+      ),
+      ctrlButton(document.fullscreenElement ? 'exitFull' : 'full', 'Full screen (F)', toggleFullscreen)
+    )
     controls.replaceChildren(left, h('div', {class: 'grow'}), right)
     controls.hidden = stage.kind === 'idle'
   }
@@ -590,7 +612,31 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     fsInput.focus()
   }
 
+  function toggleStats() {
+    showStats = !showStats
+    renderStats()
+  }
+
+  /** While you share: what each viewer is being sent, read once a second. */
+  async function pollSent() {
+    if (pollingSent) return
+    pollingSent = true
+    while (showStats && stage.kind === 'local') {
+      const sent = await session.sendStats()
+      if (!showStats || stage.kind !== 'local') break
+      statsPanel.textContent = sentText(stage.stream, sent)
+      statsPanel.hidden = false
+      await new Promise(r => setTimeout(r, 1000))
+    }
+    pollingSent = false
+  }
+
   function renderStats() {
+    if (stage.kind === 'local') {
+      if (showStats) void pollSent()
+      else statsPanel.hidden = true
+      return
+    }
     const s = lastStats
     statsPanel.hidden = !showStats || stage.kind !== 'remote' || !s
     if (!s || stage.kind !== 'remote') return
@@ -633,7 +679,7 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
     if (idleTimer) clearTimeout(idleTimer)
     if (stage.kind === 'idle') return
     idleTimer = setTimeout(() => {
-      if (!controls.matches(':hover') && !controls.contains(document.activeElement)) stageEl.classList.add('idle-ui')
+      if (!controls.matches(':hover') && !controls.querySelector(':focus-visible')) stageEl.classList.add('idle-ui')
     }, 2800)
   }
   stageEl.addEventListener('pointermove', wake)
@@ -657,9 +703,10 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
       if (stage.kind !== 'idle') toggleFullscreen()
     } else if ((e.key === 'm' || e.key === 'M') && stage.kind === 'remote') {
       setMuted(!muted)
-    } else if ((e.key === 'i' || e.key === 'I') && stage.kind === 'remote') {
-      showStats = !showStats
-      renderStats()
+    } else if ((e.key === 'i' || e.key === 'I') && stage.kind !== 'idle') {
+      toggleStats()
+    } else if ((e.key === 'c' || e.key === 'C') && document.fullscreenElement === stageEl) {
+      toggleFsMessages()
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (document.fullscreenElement === stageEl) openFsChat()
@@ -842,6 +889,34 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
   renderConn()
   renderStage()
   if (!matchMedia('(max-width: 860px)').matches) textarea.focus()
+}
+
+/** The sharer's connection panel: the capture, then a line per viewer. */
+function sentText(stream: MediaStream, sent: {name: string; stats: SendStats}[]): string {
+  const src = stream.getVideoTracks()[0]?.getSettings() ?? {}
+  const fps = Math.round(sent[0]?.stats.captureFps ?? 0)
+  const total = sent.reduce((sum, v) => sum + (v.stats.bitrate ?? 0), 0)
+  const label = (text: string) => {
+    const chars = Array.from(text)
+    return (chars.length > 8 ? [...chars.slice(0, 7), '…'] : chars).join('').padEnd(9)
+  }
+  return [
+    `${label('capture')}${src.width ?? '–'}×${src.height ?? '–'}${fps ? ` · ${fps} fps` : ''}`,
+    `${label('upload')}${sent.length ? `${formatBitrate(total)} to ${sent.length} ${sent.length === 1 ? 'viewer' : 'viewers'}` : 'nobody is watching yet'}`,
+    ...sent.map(({name, stats: s}) =>
+      label(name) +
+      [
+        s.picture ? `${s.height}p · ${Math.round(s.fps)} fps` : 'sound only, not looking',
+        s.picture && s.codec,
+        s.bitrate !== null && formatBitrate(s.bitrate),
+        s.rtt !== null && `${s.rtt} ms`,
+        `${(s.loss * 100).toFixed(1)}% loss`,
+        s.relayed ? 'via TURN relay' : 'direct'
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    )
+  ].join('\n')
 }
 
 function clamp(n: number, lo: number, hi: number): number {

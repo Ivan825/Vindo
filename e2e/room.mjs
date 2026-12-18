@@ -279,6 +279,55 @@ async function main() {
   )
   check(got.every(Boolean), 'chat reaches everyone')
 
+  // ---- the same full-screen controls for the sharer and a viewer ----
+  for (const [p, other, role] of [[ana, ben, 'sharer'], [ben, ana, 'viewer']]) {
+    const page = p.page
+    const shown = label => page.locator(`.controls button[aria-label="${label}"]`).isVisible()
+    const floats = text => page.locator(`.fs-msg:has-text("${text}")`).count()
+    const say = async (from, text) => {
+      await from.evaluate(t => window.vindo.say(t), text)
+      await page.waitForSelector(`.messages .text:has-text("${text}")`, {state: 'attached', timeout: 10000})
+    }
+    await page.evaluate(() => document.activeElement?.blur())
+    await page.keyboard.press('i')
+    await sleep(2500)
+    const panel = await page.locator('.stats-panel').innerText()
+    check(/fps/.test(panel) && /b\/s/.test(panel), `${role}: connection details open`)
+    if (role === 'sharer') {
+      console.log(panel.replace(/^/gm, '    '))
+      check(/Ben/.test(panel) && /Cy/.test(panel), 'sharer: details list every viewer')
+    }
+    await page.keyboard.press('i')
+    check(!(await page.locator('.stats-panel').isVisible()), `${role}: and close`)
+    check(!(await shown('Chat (Enter)')), `${role}: no full-screen chat buttons in the normal view`)
+
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => !!document.fullscreenElement)
+    check(
+      (await shown('Connection details (I)')) && (await shown('Chat (Enter)')) && (await shown('Hide chat messages (C)')),
+      `${role}: details, chat and hide-messages buttons in full screen`
+    )
+    await say(other.page, `one for ${role}`)
+    check((await floats(`one for ${role}`)) === 1, `${role}: messages float over the picture`)
+    await page.mouse.move(600, 400)
+    await page.click('.controls button[aria-label="Hide chat messages (C)"]')
+    await say(other.page, `two for ${role}`)
+    check((await floats(`for ${role}`)) === 0, `${role}: no messages over the picture once hidden`)
+    await page.click('.controls button[aria-label="Chat (Enter)"]')
+    await page.keyboard.type(`reply from ${role}`)
+    await page.keyboard.press('Enter')
+    check((await floats(`reply from ${role}`)) === 1, `${role}: can still chat, and sees their own message`)
+    if (process.env.SHOTS) await page.screenshot({path: `${process.env.SHOTS}/fs-${role}.png`})
+    await page.mouse.move(600, 300)
+    await sleep(3300)
+    check(await page.evaluate(() => document.querySelector('.stage').classList.contains('idle-ui')), `${role}: controls still fade away after a click`)
+    await page.keyboard.press('c')
+    await say(other.page, `three for ${role}`)
+    check((await floats(`three for ${role}`)) === 1, `${role}: C brings messages back`)
+    await page.keyboard.press('f')
+    await page.waitForFunction(() => !document.fullscreenElement)
+  }
+
   // ---- late joiner: sees the share, but not earlier chat ----
   await cy.ctx.close()
   await waitPeople(ana, 2)

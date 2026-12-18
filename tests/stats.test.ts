@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {formatBitrate, health, readStats} from '../src/lib/stats'
+import {formatBitrate, health, readSendStats, readStats} from '../src/lib/stats'
 
 const report = (bytes: number, packets: number, lost: number) => [
   {
@@ -68,5 +68,30 @@ describe('formatBitrate', () => {
   it('formats', () => {
     expect(formatBitrate(4_200_000)).toBe('4.2 Mb/s')
     expect(formatBitrate(96_000)).toBe('96 kb/s')
+  })
+})
+
+describe('readSendStats', () => {
+  const report = (video: number, audio: number, active = true) => [
+    {id: 'v', type: 'outbound-rtp', kind: 'video', bytesSent: video, frameWidth: 1280, frameHeight: 720, framesPerSecond: 30, active, codecId: 'c'},
+    {id: 'a', type: 'outbound-rtp', kind: 'audio', bytesSent: audio},
+    {id: 'r', type: 'remote-inbound-rtp', kind: 'video', fractionLost: 0.02},
+    {id: 's', type: 'media-source', kind: 'video', framesPerSecond: 60},
+    {id: 'c', type: 'codec', mimeType: 'video/H265'},
+    {id: 'p', type: 'candidate-pair', nominated: true, state: 'succeeded', currentRoundTripTime: 0.03, localCandidateId: 'l'},
+    {id: 'l', type: 'local-candidate', candidateType: 'relay'}
+  ]
+
+  it('reads what a viewer is sent, with the rate since the last reading', () => {
+    const first = readSendStats(report(1000, 1000), null, 0)
+    expect(first.stats).toEqual({
+      width: 1280, height: 720, fps: 30, bitrate: null, loss: 0.02, rtt: 30, relayed: true, codec: 'H265', picture: true, captureFps: 60
+    })
+    const next = readSendStats(report(226_000, 26_000), first.sample, 1000)
+    expect(next.stats.bitrate).toBe(2_000_000)
+  })
+
+  it('says when only sound is being sent', () => {
+    expect(readSendStats(report(0, 0, false), null, 0).stats.picture).toBe(false)
   })
 })

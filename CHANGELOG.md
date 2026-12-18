@@ -8,6 +8,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sharer's controls lacked the connection details and full-screen chat
+  buttons that viewers have. Both now get the same ones, and the sharer's
+  details show what each viewer is being sent.
+- The controls stayed over the picture after one of them was clicked.
 - A long chat grew the page instead of scrolling inside its own box, so
   the picture scrolled away. The room is now exactly one screen tall and
   only the message list scrolls.
@@ -56,6 +60,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A button (and <kbd>C</kbd>) in full screen that stops chat messages from
+  appearing over the picture. The choice is remembered.
 - `e2e/bench.mjs`: a benchmark under emulated bad networks (delay,
   jitter, bursty loss, capacity limits, a shared home upload) through a
   UDP proxy (`e2e/netem.mjs`), timing both picture and sound end to end.

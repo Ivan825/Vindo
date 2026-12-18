@@ -12,7 +12,7 @@ import {ChatLog, MESSAGE_MAX, validateMessage, type ChatMessage} from '../lib/ch
 import {cleanName, shortId} from '../lib/ids'
 import {type ContentMode, type EncoderSupport, type QualityPreset} from '../lib/quality'
 import {isClaim, ShareState, type ShareClaim} from '../lib/share'
-import {health, type ViewerStats} from '../lib/stats'
+import {health, type SendStats, type ViewerStats} from '../lib/stats'
 import {Broadcaster, type LinkState} from './broadcaster'
 import {applyContentMode, captureScreen} from './capture'
 import {Emitter} from './emitter'
@@ -261,6 +261,12 @@ export class Session extends Emitter<Events> {
     applyContentMode(this.broadcaster.stream, mode)
     await this.broadcaster.update({mode, preset})
     this.setStage({...this.stage, mode, preset})
+  }
+
+  /** Sharer only: what each connected viewer is being sent right now. */
+  async sendStats(): Promise<{name: string; stats: SendStats}[]> {
+    const list = (await this.broadcaster?.stats()) ?? []
+    return list.map(({peerId, stats}) => ({name: this.nameOf(peerId), stats}))
   }
 
   /** The size of the picture on this screen, so the sharer sends no more than that. */
