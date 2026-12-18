@@ -39,6 +39,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- New logo: a pixel-art retro television and pixel lettering. Every few
+  seconds the set loses its channel and finds it again, and the letters
+  hop. It holds still for people who ask for reduced motion. It is drawn
+  once, in `src/ui/logo.ts`; `npm run brand` writes the README logos, the
+  favicon and the social preview from it.
 - The sharer uses the machine's hardware video encoder (H.265, H.264 or
   AV1) when it has one: a quarter of the CPU of software VP9 per viewer,
   at a lower bitrate. Shares start in VP9 at once and move to the hardware

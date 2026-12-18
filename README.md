@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
-    <img src="brand/logo-light.svg" alt="Vindo" width="260">
+    <img src="brand/logo-light.svg" alt="Vindo" width="295">
   </picture>
 </p>
 

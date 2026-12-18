@@ -1,4 +1,5 @@
 import {svg} from './dom'
+import {HELD_CSS, LOGO_CSS, ROWS, TV_WIDTH, WORD_WIDTH, animateLogo, tvMarkup, wordMarkup} from './logo'
 
 // Static icon paths, 24x24, drawn with currentColor strokes.
 const paths = {
@@ -31,34 +32,20 @@ export function icon(name: IconName): SVGSVGElement {
   return svg(paths[name])
 }
 
-/** The Vindo mark: a screen with a play button. */
-export function mark(size = 28): SVGSVGElement {
-  const el = svg(
-    '<rect x="0" y="0" width="44" height="34" rx="9" fill="#f0a35e"/>' +
-      '<path d="M18 10.5v13l11-6.5z" fill="#15110e"/>' +
-      '<rect x="14" y="37" width="16" height="3" rx="1.5" fill="#f0a35e"/>',
-    'mark',
-    '0 0 44 40'
-  )
-  el.setAttribute('width', String(Math.round((size * 44) / 40)))
-  el.setAttribute('height', String(size))
-  return el
+/** The Vindo mark: a pixel-art television, `size` pixels tall. */
+export function mark(size = 32): SVGSVGElement {
+  return logoPart(tvMarkup(), 'mark', TV_WIDTH, size)
 }
 
-/** The "vindo" wordmark, drawn as strokes so it needs no web font. */
-export function wordmark(height = 20): SVGSVGElement {
-  const el = svg(
-    '<g fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">' +
-      '<path d="M2.5 9.5 12.5 29.5 22.5 9.5"/>' +
-      '<path d="M32.5 9.5v20"/><circle cx="32.5" cy="1.5" r="0.4"/>' +
-      '<path d="M42.5 29.5v-20M42.5 17.5a8 8 0 0 1 16 0v12"/>' +
-      '<circle cx="76.5" cy="19.5" r="10"/><path d="M86.5 -3.5v33"/>' +
-      '<circle cx="106.5" cy="19.5" r="10"/>' +
-      '</g>',
-    'wordmark',
-    '0 -6 119 38'
-  )
-  el.setAttribute('height', String(height))
-  el.setAttribute('width', String(Math.round((height * 119) / 38)))
+/** The "vindo" wordmark, in pixels on the same grid as the mark. */
+export function wordmark(size = 32): SVGSVGElement {
+  return logoPart(wordMarkup('currentColor'), 'wordmark', WORD_WIDTH, size)
+}
+
+function logoPart(markup: string, className: string, width: number, size: number): SVGSVGElement {
+  const el = svg(`<style>${LOGO_CSS}${HELD_CSS}</style>${markup}`, className, `0 0 ${width} ${ROWS}`)
+  el.setAttribute('width', String((size * width) / ROWS))
+  el.setAttribute('height', String(size))
+  animateLogo(el)
   return el
 }

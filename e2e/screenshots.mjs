@@ -1,4 +1,5 @@
-// Renders the README screenshots into docs/screenshots/.
+// Renders the README screenshots into docs/screenshots/. Reduced motion
+// holds the animated logo still.
 //
 //   npm run build && node e2e/screenshots.mjs
 
@@ -81,7 +82,7 @@ async function main() {
   })
   const open = async (w, h) => {
     const mobile = w < 600
-    const ctx = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile})
+    const ctx = await browser.newContext({viewport: {width: w, height: h}, reducedMotion: 'reduce', deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile})
     await ctx.addInitScript(FAKE_FILM)
     return ctx.newPage()
   }

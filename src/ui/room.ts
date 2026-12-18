@@ -43,7 +43,7 @@ export function mountRoom(root: HTMLElement, roomId: string): void {
     h(
       'div',
       {class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'join-title'},
-      mark(34),
+      mark(48),
       h('h2', {id: 'join-title', text: 'Pull up a chair'}),
       h('p', null, 'What should your friends call you in ', h('code', {text: roomId}), '?'),
       h(
@@ -156,7 +156,7 @@ function enterRoom(root: HTMLElement, roomId: string, name: string): void {
       h(
         'header',
         {class: 'topbar'},
-        h('a', {class: 'brand', href: location.pathname, 'aria-label': 'Leave and go home'}, mark(24), h('span', {class: 'hide-sm'}, wordmark(17))),
+        h('a', {class: 'brand', href: location.pathname, 'aria-label': 'Leave and go home'}, mark(), h('span', {class: 'hide-sm'}, wordmark())),
         h('div', {class: 'room-chip', title: 'Room code'}, h('span', {text: roomId}), copyBtn),
         h('div', {class: 'spacer'}),
         connEl,

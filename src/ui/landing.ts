@@ -35,7 +35,7 @@ export function mountLanding(root: HTMLElement, error?: string): void {
       h(
         'header',
         {class: 'landing-top'},
-        h('a', {class: 'brand', href: './', 'aria-label': 'Vindo home'}, mark(26), wordmark(20)),
+        h('a', {class: 'brand', href: './', 'aria-label': 'Vindo home'}, mark(), wordmark()),
         h('a', {class: 'gh', href: config.repoUrl, target: '_blank', rel: 'noopener'}, icon('github'), 'Source')
       ),
       h(
