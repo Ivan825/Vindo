@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vindo stopwatch · measure any screen share</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #15110e;
+        --fg: #f3ebe1;
+        --muted: #a99c8d;
+        --line: #3a3029;
+        --accent: #e8a05c;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+      main { max-width: 760px; margin: 0 auto; padding: 32px 20px 60px; }
+      h1 { font-size: 22px; margin: 0 0 4px; }
+      p, li { color: var(--muted); }
+      ol { padding-left: 20px; }
+      button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: #241d18; color: var(--fg); cursor: pointer; }
+      button.primary { background: var(--accent); color: #1b130c; border-color: var(--accent); font-weight: 600; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; margin: 18px 0; }
+      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 18px 0; }
+      .stat { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+      .stat b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+      .stat span { color: var(--muted); font-size: 13px; }
+      video { width: 100%; max-height: 260px; background: #000; border-radius: 10px; }
+      pre { background: #0f0c0a; border: 1px solid var(--line); border-radius: 10px; padding: 12px; white-space: pre-wrap; font-size: 13px; }
+      #clock { position: fixed; inset: 0; background: #202020; display: none; }
+      #clock canvas { width: 100%; height: 100%; display: block; }
+      body.clock main { display: none; }
+      body.clock #clock { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="clock"><canvas id="face"></canvas></div>
+    <main>
+      <h1>Stopwatch</h1>
+      <p>
+        Measures the real delay of any screen share (Vindo, Google Meet, Zoom, Discord, Teams) on one computer, so
+        they can be compared on the same machine, network and content. Nothing is sent anywhere: everything runs in
+        this page.
+      </p>
+      <ol>
+        <li>Open the clock (<a href="#clock" id="clock-link">stopwatch.html#clock</a>) in its own tab and share that tab in the app you want to test.</li>
+        <li>Join as the viewer in another browser window or the app, so the shared clock is on screen.</li>
+        <li>Here, press <em>Measure a window</em> and pick the viewer's window. Keep it visible and leave it for 30 s or more.</li>
+        <li>Press <em>Calibrate</em> once and pick the clock tab itself: that is the delay of the measuring alone, which is taken off every result.</li>
+      </ol>
+      <div class="row">
+        <button class="primary" id="measure">Measure a window</button>
+        <button id="calibrate">Calibrate</button>
+        <button id="stop" disabled>Stop</button>
+        <button id="copy" disabled>Copy results</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><b id="now">–</b><span>delay now</span></div>
+        <div class="stat"><b id="p50">–</b><span>median delay</span></div>
+        <div class="stat"><b id="p95">–</b><span>worst 5% of the time</span></div>
+        <div class="stat"><b id="fps">–</b><span>new frames per second</span></div>
+        <div class="stat"><b id="freezes">–</b><span>freezes (no new frame for 200 ms+)</span></div>
+        <div class="stat"><b id="read">–</b><span>frames read</span></div>
+      </div>
+      <video id="preview" muted playsinline></video>
+      <pre id="log">Calibration offset: not measured yet (results include the measuring itself, typically one or two frames).</pre>
+    </main>
+    <script src="/stopwatch.js"></script>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {alignedScale, audioBitrate, hardwareCodec, videoCodecOrder, videoEncoding, type EncodingInput} from '../src/lib/quality'
+import {alignedScale, audioBitrate, hardwareCodec, videoCodecOrder, videoEncoding, type EncodingInput, captureSize} from '../src/lib/quality'
 
 const base: EncodingInput = {mode: 'motion', preset: 'high', sourceWidth: 1920, sourceHeight: 1080}
 
@@ -127,5 +127,30 @@ describe('videoCodecOrder', () => {
       expect(order).toHaveLength(5)
       expect(new Set(order).size).toBe(5)
     }
+  })
+})
+
+describe('text mode on a large screen', () => {
+  const big = {w: 2560, h: 1600, visible: true}
+
+  it('sends up to 1440 lines of text at High, and films stay at 1080', () => {
+    const text = videoEncoding({mode: 'detail', preset: 'high', sourceWidth: 2560, sourceHeight: 1600, viewport: big})
+    const film = videoEncoding({mode: 'motion', preset: 'high', sourceWidth: 2560, sourceHeight: 1600, viewport: big})
+    expect(text.height).toBeGreaterThanOrEqual(1432)
+    expect(text.height).toBeLessThanOrEqual(1440)
+    expect(film.height).toBeLessThanOrEqual(1080)
+    expect(text.maxBitrate).toBeGreaterThan(3_500_000)
+  })
+
+  it('keeps 1080 text at the usual cap, and lower presets unchanged', () => {
+    const t1080 = videoEncoding({mode: 'detail', preset: 'high', sourceWidth: 1920, sourceHeight: 1080, viewport: big})
+    expect(t1080.height).toBe(1080)
+    expect(t1080.maxBitrate).toBe(3_500_000)
+    const medium = videoEncoding({mode: 'detail', preset: 'medium', sourceWidth: 2560, sourceHeight: 1600, viewport: big})
+    expect(medium.height).toBeLessThanOrEqual(720)
+  })
+
+  it('captures more of the screen for text than for film', () => {
+    expect(captureSize('detail').height).toBeGreaterThan(captureSize('motion').height)
   })
 })

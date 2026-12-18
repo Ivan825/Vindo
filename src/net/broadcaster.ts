@@ -18,6 +18,7 @@ import {
   type QualityPreset,
   type Viewport
 } from '../lib/quality'
+import {initialBudget, nextBudget, shares, type LinkSample} from '../lib/budget'
 import {orderCodecs, setAudioPacketTime, setVideoStartBitrate, tuneOpus} from '../lib/sdp'
 import {iceToJson, type Signal} from './protocol'
 
@@ -36,6 +37,10 @@ type Link = {
   viewport: Viewport | null
   /** The video codec this viewer's browser picked, once known. */
   codec: string | null
+  /** Video bytes sent so far and when, for the send rate. */
+  sent: {bytes: number; at: number} | null
+  /** This viewer's part of the shared upload budget, bps; null when not limited. */
+  share: number | null
 }
 
 export type BroadcastSettings = {mode: ContentMode; preset: QualityPreset}
@@ -55,9 +60,14 @@ const RESTART_GAP_MS = 4000
 const RESTART_RESET_MS = 60_000
 const START_BITRATE_KBPS = 1500
 
+/** No viewer's picture is squeezed below this by the shared budget, bps. */
+const SHARE_FLOOR = 150_000
+
 export class Broadcaster {
   private links = new Map<string, Link>()
   private hardware: boolean
+  private budget = initialBudget()
+  private budgetTimer: ReturnType<typeof setInterval>
 
   constructor(
     readonly stream: MediaStream,
@@ -69,6 +79,7 @@ export class Broadcaster {
     hardwareReady = false
   ) {
     this.hardware = hardwareReady
+    this.budgetTimer = setInterval(() => void this.tickBudget(), 1000)
   }
 
   /**
@@ -124,7 +135,9 @@ export class Broadcaster {
       restartedAt: 0,
       closed: false,
       viewport: old?.viewport ?? null,
-      codec: null
+      codec: null,
+      sent: null,
+      share: null
     }
     this.links.set(peerId, link)
 
@@ -210,11 +223,51 @@ export class Broadcaster {
   }
 
   stop(): void {
+    clearInterval(this.budgetTimer)
     for (const id of Array.from(this.links.keys())) {
       this.send(id, {t: 'bye', sid: this.sid})
       this.removeViewer(id)
     }
     for (const t of this.stream.getTracks()) t.stop()
+  }
+
+  /**
+   * Once a second: measure what each viewer is being sent and how long its
+   * round trip is, and share the upload between them (lib/budget).
+   * `?budget=0` leaves each connection to its own congestion control.
+   */
+  private async tickBudget(): Promise<void> {
+    if (config.lab.get('budget') === '0') return
+    const samples: LinkSample[] = []
+    const measured: Link[] = []
+    for (const link of this.links.values()) {
+      if (link.closed || link.pc.connectionState !== 'connected') continue
+      let bytes = 0
+      let rtt: number | null = null
+      try {
+        for (const s of (await link.video.sender.getStats()).values()) {
+          if (s.type === 'outbound-rtp') bytes += (s as RTCOutboundRtpStreamStats).bytesSent ?? 0
+          const r = (s as {roundTripTime?: number}).roundTripTime
+          if (s.type === 'remote-inbound-rtp' && typeof r === 'number') rtt = Math.round(r * 1000)
+        }
+      } catch {
+        continue
+      }
+      const now = performance.now()
+      const rate = link.sent && now > link.sent.at ? ((bytes - link.sent.bytes) * 8000) / (now - link.sent.at) : 0
+      link.sent = {bytes, at: now}
+      const enc = this.encodingFor(link)
+      samples.push({id: link.peerId, sendRate: Math.max(0, rate), rtt, cap: enc.active ? enc.maxBitrate : 0})
+      measured.push(link)
+    }
+    this.budget = nextBudget(this.budget, samples, performance.now())
+    const split = shares(this.budget.total, samples)
+    for (const link of measured) {
+      const share = this.budget.total === null ? null : (split[link.peerId] ?? null)
+      if (share === link.share) continue
+      link.share = share
+      void this.applyEncoding(link)
+    }
   }
 
   /** The network changed under every link at once (laptop moved networks). */
@@ -292,7 +345,7 @@ export class Broadcaster {
     await setParams(link.video.sender, p => {
       const e = (p.encodings[0] ??= {}) as RTCRtpEncodingParameters & {networkPriority?: string}
       e.active = enc.active
-      e.maxBitrate = enc.maxBitrate
+      e.maxBitrate = link.share === null ? enc.maxBitrate : Math.max(SHARE_FLOOR, Math.min(enc.maxBitrate, link.share))
       e.maxFramerate = enc.maxFramerate
       e.scaleResolutionDownBy = enc.scaleResolutionDownBy
       // Below the sound's 'high', so when the link is short the picture

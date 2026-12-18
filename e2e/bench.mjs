@@ -31,9 +31,28 @@ const PORT = 4182
 const SECONDS = Number(process.env.BENCH_SECONDS || 30)
 const VIEWERS = Number(process.env.VIEWERS || 2)
 
-const FAKE_DISPLAY = () => {
+// TEXT=static or TEXT=scroll: the fake screen is a page of text instead
+// (shared in Vindo's text mode), and viewers score how sharp it arrives.
+const TEXT = process.env.TEXT || ''
+
+const FAKE_DISPLAY = text => {
   const BLOCKS = 24
   const SIZE = 40
+  // A page of small text, the same on every machine for a given stamp, so
+  // a viewer can draw exactly what was sent and compare.
+  window.__drawText = (g, stamp) => {
+    const scroll = text === 'scroll' ? (Math.floor(stamp / 33) * 2) % 1200 : 0
+    g.fillStyle = '#ffffff'
+    g.fillRect(0, 0, 1920, 1080)
+    g.fillStyle = '#111111'
+    g.font = '15px Helvetica, Arial, sans-serif'
+    for (let i = 0; i < 100; i++) {
+      const y = 120 + i * 22 - scroll
+      if (y < 100 || y > 1070) continue
+      g.fillText(`${String(i).padStart(3, '0')}  const frame = encode(capture(screen), {codec: 'H265', bitrate: ${(i * 7919) % 9000} }) // line ${i * 31}`, 40, y)
+      g.fillText(`return pixels.map(p => (p.r * 0.299 + p.g * 0.587 + p.b * 0.114) | 0) /* ${(i * 104729) % 100000} */`, 1000, y)
+    }
+  }
   navigator.mediaDevices.getDisplayMedia = async () => {
     const c = document.createElement('canvas')
     c.width = 1920
@@ -42,6 +61,12 @@ const FAKE_DISPLAY = () => {
     let f = 0
     const draw = () => {
       f++
+      if (text) {
+        const stamp = Date.now() & 0xffffff
+        window.__drawText(g, stamp)
+        drawStamp(stamp)
+        return
+      }
       const grad = g.createLinearGradient(0, 0, 1920, 1080)
       grad.addColorStop(0, `hsl(${f % 360} 60% 40%)`)
       grad.addColorStop(1, `hsl(${(f + 120) % 360} 60% 30%)`)
@@ -51,7 +76,9 @@ const FAKE_DISPLAY = () => {
         g.fillStyle = `hsl(${(i * 37 + f * 3) % 360} 70% 60%)`
         g.fillRect((i * 97 + f * 11) % 1920, 120 + ((i * 53 + f * 7) % 900), 80, 80)
       }
-      const stamp = Date.now() & 0xffffff
+      drawStamp(Date.now() & 0xffffff)
+    }
+    const drawStamp = stamp => {
       g.fillStyle = '#808080'
       g.fillRect(0, 0, BLOCKS * SIZE + 20, SIZE + 20)
       for (let b = 0; b < BLOCKS; b++) {
@@ -150,6 +177,44 @@ const READ_DELAY = () => {
   let d = (Date.now() & 0xffffff) - stamp
   if (d < 0) d += 0x1000000
   return d < 10000 ? d : null
+}
+
+// How sharp the text arrived: the viewer redraws exactly the page that was
+// sent for the stamp in the picture and compares, as PSNR on brightness
+// (higher is sharper; ~30 dB is soft, 40+ crisp).
+const READ_SHARP = () => {
+  const v = document.querySelector('video')
+  if (!v || !v.videoWidth || !window.__drawText) return null
+  const W = 1920
+  const H = 1080
+  const a = (window.__sa ??= document.createElement('canvas'))
+  a.width = W
+  a.height = H
+  const ga = a.getContext('2d', {willReadFrequently: true})
+  ga.drawImage(v, 0, 0, W, H)
+  let stamp = 0
+  for (let b = 0; b < 24; b++) {
+    const [R, G, B] = ga.getImageData(30 + b * 40, 30, 1, 1).data
+    stamp = (stamp << 1) | (R + G + B > 384 ? 1 : 0)
+  }
+  let d = (Date.now() & 0xffffff) - stamp
+  if (d < 0) d += 0x1000000
+  if (d > 10000) return null
+  const r = (window.__sr ??= document.createElement('canvas'))
+  r.width = W
+  r.height = H
+  const gr = r.getContext('2d', {willReadFrequently: true})
+  window.__drawText(gr, stamp)
+  const x0 = 40, y0 = 110, w = 1840, h = 950
+  const got = ga.getImageData(x0, y0, w, h).data
+  const want = gr.getImageData(x0, y0, w, h).data
+  let se = 0
+  for (let i = 0; i < got.length; i += 4) {
+    const e = (got[i] * 0.299 + got[i + 1] * 0.587 + got[i + 2] * 0.114) - (want[i] * 0.299 + want[i + 1] * 0.587 + want[i + 2] * 0.114)
+    se += e * e
+  }
+  const mse = se / (w * h)
+  return mse > 0 ? 10 * Math.log10((255 * 255) / mse) : 99
 }
 
 // Times each beep as it comes out of the viewer's audio graph.
@@ -291,7 +356,7 @@ async function run(server, profile, lab) {
     : await chromium.launch({executablePath: CHROME, headless: !process.env.HEADED, args})
   const join = async (browser, name, role) => {
     const ctx = await browser.newContext({viewport: {width: 1600, height: 900}, deviceScaleFactor: Number(process.env.DPR || 1)})
-    await ctx.addInitScript(FAKE_DISPLAY)
+    await ctx.addInitScript(FAKE_DISPLAY, TEXT)
     await ctx.addInitScript(TRACK_PCS)
     await ctx.addInitScript(ROUTE, role)
     if (role === 'viewer')
@@ -328,6 +393,7 @@ async function run(server, profile, lab) {
     }
     const t0 = Date.now()
     await sharer.click('button:has-text("Share your screen")')
+    if (TEXT) await sharer.evaluate(() => setTimeout(() => window.vindo.updateShare('detail', 'high'), 500))
     if (process.env.STARTUP) {
       const OUT = async () => {
         const r = []
@@ -379,6 +445,8 @@ async function run(server, profile, lab) {
     const delays = []
     const unreadable = []
     const shots = []
+    const sharp = []
+    let sharpAt = 0
     const t1 = Date.now()
     let prev = before
     let sec = 1
@@ -398,6 +466,11 @@ async function run(server, profile, lab) {
         console.log(`    [${profile}] picture live again ${recovered} ms after the move`)
       }
       if (d !== null) delays.push({at: Date.now() - t1, d})
+      if (TEXT && Date.now() - sharpAt > 1000) {
+        sharpAt = Date.now()
+        const q = await v1.evaluate(READ_SHARP)
+        if (q !== null) sharp.push(q)
+      }
       else unreadable.push(Date.now() - t1)
       if (process.env.SHOTS) shots.push({at: Date.now() - t1, b: (await v1.screenshot({clip: {x: 300, y: 300, width: 200, height: 120}})).length})
       if (process.env.TIMELINE && Date.now() - t1 >= sec * 1000) {
@@ -472,7 +545,8 @@ async function run(server, profile, lab) {
       mbps: ((after.bytes - before.bytes) * 8) / dt / 1e6,
       rtt: after.rtt,
       sender: out,
-      sharerCpu
+      sharerCpu,
+      sharp: sharp.length ? sharp.sort((a, b) => a - b)[sharp.length >> 1] : NaN
     }
   } finally {
     await sharerBrowser.close()
@@ -488,7 +562,8 @@ const line = r =>
   `| audio p50 ${f(r.audioP50)} p95 ${f(r.audioP95)} max ${f(r.audioMax)} ms ` +
   `(start ${f(r.earlyP50)} → end ${f(r.lateP50)}) | freezes ${r.freezes} (${r.freezeMs} ms) | ` +
   `${r.codec} ${r.height}p ${f(r.fps, 1)} fps, ${f(r.mbps, 2)} Mb/s, loss ${f(r.loss * 100, 1)}% | ` +
-  `audio concealed ${f(r.audioConcealedPct, 2)}%, abuf ${f(r.aBufMs)} ms, vbuf ${f(r.vBufMs)} ms | rtt ${f(r.rtt)} ms | fec ${r.fec} rtx ${r.rtx} | sharer CPU ${f(r.sharerCpu * 100)}%`
+  `audio concealed ${f(r.audioConcealedPct, 2)}%, abuf ${f(r.aBufMs)} ms, vbuf ${f(r.vBufMs)} ms | rtt ${f(r.rtt)} ms | fec ${r.fec} rtx ${r.rtx} | sharer CPU ${f(r.sharerCpu * 100)}%` +
+  (Number.isFinite(r.sharp) ? ` | sharp ${f(r.sharp, 1)} dB` : '')
 
 const median = xs => {
   const s = xs.filter(Number.isFinite).sort((a, b) => a - b)
@@ -524,7 +599,7 @@ async function main() {
             `== ${p}${lab ? ` [${lab}]` : ''} median of ${repeat}: video p50 ${f(m('p50'))} p95 ${f(m('p95'))} ms, ` +
               `audio p50 ${f(m('audioP50'))} p95 ${f(m('audioP95'))} ms, ` +
               `end p50 ${f(m('lateP50'))} ms, freezes ${f(m('freezes'))} (${f(m('freezeMs'))} ms), ` +
-              `${f(m('fps'), 1)} fps, ${f(m('mbps'), 2)} Mb/s, audio concealed ${f(m('audioConcealedPct'), 2)}%, abuf ${f(m('aBufMs'))} ms, sharer CPU ${f(m('sharerCpu') * 100)}%`
+              `${f(m('fps'), 1)} fps, ${f(m('mbps'), 2)} Mb/s, ${TEXT ? `sharp ${f(m('sharp'), 1)} dB, ` : ''}audio concealed ${f(m('audioConcealedPct'), 2)}%, abuf ${f(m('aBufMs'))} ms, sharer CPU ${f(m('sharerCpu') * 100)}%`
           )
         }
       }

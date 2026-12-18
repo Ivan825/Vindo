@@ -26,6 +26,21 @@ export type VideoEncoding = {
 
 export const CAPTURE_FPS = 30
 
+/**
+ * Largest picture captured from the screen. Text on a 1440p or Retina
+ * screen squeezed to 1080 lines loses the thin strokes of small type, so
+ * text mode keeps up to 1440 lines; film mode stays at 1080, where motion
+ * matters more than the finest detail and every pixel costs encoder time.
+ */
+export function captureSize(mode: ContentMode): {width: number; height: number} {
+  return mode === 'detail' ? {width: 2560, height: 1600} : {width: 1920, height: 1080}
+}
+
+/** Tallest picture sent at a preset: text at High may use the full 1440. */
+function presetHeight(preset: QualityPreset, mode: ContentMode): number {
+  return mode === 'detail' && preset === 'high' ? 1440 : PRESET_HEIGHT[preset]
+}
+
 const PRESET_HEIGHT: Record<QualityPreset, number> = {high: 1080, medium: 720, low: 480}
 const STEPS = [360, 480, 540, 720, 900, 1080, 1440]
 
@@ -63,7 +78,7 @@ export type EncodingInput = {
 export function videoEncoding(i: EncodingInput): VideoEncoding {
   const srcH = Math.max(1, i.sourceHeight || 1080)
   const srcW = Math.max(1, i.sourceWidth || Math.round((srcH * 16) / 9))
-  const ceiling = Math.min(PRESET_HEIGHT[i.preset], srcH)
+  const ceiling = Math.min(presetHeight(i.preset, i.mode), srcH)
 
   let height = ceiling
   if (i.viewport && i.viewport.w > 0 && i.viewport.h > 0) {
@@ -79,7 +94,8 @@ export function videoEncoding(i: EncodingInput): VideoEncoding {
   const factor = CODEC_FACTOR[(i.codec ?? '').toLowerCase()] ?? 1
   // Bits needed grow a little slower than pixel count.
   const pixelShare = Math.pow(height / PRESET_HEIGHT[i.preset], 1.5)
-  const maxBitrate = Math.max(MIN_BITRATE, Math.round(BASE_BITRATE[i.preset][i.mode] * factor * Math.min(1, pixelShare)))
+  const most = Math.pow(presetHeight(i.preset, i.mode) / PRESET_HEIGHT[i.preset], 1.5)
+  const maxBitrate = Math.max(MIN_BITRATE, Math.round(BASE_BITRATE[i.preset][i.mode] * factor * Math.min(most, pixelShare)))
 
   return {
     // A viewer who switched tabs keeps the sound but gets no video at all.

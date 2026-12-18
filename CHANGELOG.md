@@ -30,6 +30,13 @@ follow [Semantic Versioning](https://semver.org/).
   (`src/lib/lossbuf.ts`). At 5% loss: 3 freezes per 30 s → 0, for ~60 ms
   more delay while the loss lasts.
 
+- With several viewers on a modest home upload, every viewer's connection
+  pushed as if it had the upload to itself: the modem's queue filled,
+  round trips went from ~40 ms to ~330 ms, 11-16% of packets were dropped
+  and pictures froze 24 times in 30 s. The sharer now shares one upload
+  budget between its viewers (`src/lib/budget.ts`): 3 freezes, half the
+  delay.
+
 ### Changed
 
 - The sharer uses the machine's hardware video encoder (H.265, H.264 or
@@ -39,6 +46,8 @@ follow [Semantic Versioning](https://semver.org/).
 - The connection panel shows the picture and sound buffers separately.
 - When a link is short of bandwidth, the picture now gives way before the
   sound (it had the same priority).
+- Text mode captures up to 2560×1600 and sends up to 1440 lines at High,
+  so small type on a large screen stays sharp. Film mode is unchanged.
 
 ### Added
 
@@ -46,7 +55,13 @@ follow [Semantic Versioning](https://semver.org/).
   jitter, bursty loss, capacity limits, a shared home upload) through a
   UDP proxy (`e2e/netem.mjs`), timing both picture and sound end to end.
   `MOVE=<s>` silently cuts every network path mid-run and times the
-  recovery; a `home-tight` profile shares a 3 Mb/s upload among viewers.
+  recovery; a `home-tight` profile shares a 3 Mb/s upload among viewers;
+  `TEXT=static|scroll` shares a page of text and scores how sharp it
+  arrives.
+- A stopwatch page (`/stopwatch.html`) that measures the real delay, frame
+  rate and freezes of any screen share (Vindo, Meet, Zoom, Discord, Teams)
+  on one computer, by sharing a clock and reading it back from the
+  viewer's window. Nothing leaves the page.
 
 ## 0.1.0 · 2026-12-17
 

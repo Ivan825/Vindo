@@ -1,4 +1,4 @@
-import {CAPTURE_FPS, contentHint, type ContentMode} from '../lib/quality'
+import {CAPTURE_FPS, captureSize, contentHint, type ContentMode} from '../lib/quality'
 
 export function canShareScreen(): boolean {
   if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.getDisplayMedia !== 'function') return false
@@ -16,11 +16,7 @@ export function canShareScreen(): boolean {
  * hall of mirrors by mistake.
  */
 export async function captureScreen(mode: ContentMode): Promise<MediaStream> {
-  const video: MediaTrackConstraints = {
-    frameRate: {ideal: CAPTURE_FPS, max: CAPTURE_FPS},
-    width: {max: 1920},
-    height: {max: 1080}
-  }
+  const video = captureConstraints(mode)
   const audio = {
     echoCancellation: false,
     noiseSuppression: false,
@@ -60,8 +56,24 @@ export async function captureScreen(mode: ContentMode): Promise<MediaStream> {
   return stream
 }
 
+// Only a maximum frame rate, never a minimum: with no minimum, Chrome sends
+// a still screen as a trickle of repeats that sharpen it ("zero-hertz"
+// mode) instead of the same frame 30 times a second.
+function captureConstraints(mode: ContentMode): MediaTrackConstraints {
+  const size = captureSize(mode)
+  return {
+    frameRate: {ideal: CAPTURE_FPS, max: CAPTURE_FPS},
+    width: {max: size.width},
+    height: {max: size.height}
+  }
+}
+
 export function applyContentMode(stream: MediaStream, mode: ContentMode): void {
-  for (const t of stream.getVideoTracks()) t.contentHint = contentHint(mode)
+  for (const t of stream.getVideoTracks()) {
+    t.contentHint = contentHint(mode)
+    // Switching between film and text changes the largest picture taken.
+    void t.applyConstraints(captureConstraints(mode)).catch(() => {})
+  }
 }
 
 /** A human label for what is being shared: "a tab", "a window", "the screen". */

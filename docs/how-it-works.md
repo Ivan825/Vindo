@@ -114,7 +114,32 @@ active        = visible
 ```
 
 Snapping to standard heights means dragging a window around does not
-reconfigure the encoder on every pixel.
+reconfigure the encoder on every pixel. In Text mode at High, the ceiling
+is 1440 lines (and the capture up to 2560×1600), so small type on a large
+screen keeps its strokes.
+
+### Sharing the upload
+
+Each viewer's connection runs its own congestion control, and nothing in
+the browser coordinates them. On a home upload they all push until the
+modem's queue is full: round trips rise for everyone at once, packets
+drop at the full queue, and every picture freezes. So once a second the
+sharer reads each link's video send rate and round trip (`getStats`) and
+runs `nextBudget` (`src/lib/budget.ts`):
+
+- **Round trip 100 ms or more above its best on most links at once**: a
+  shared queue is building. The total is cut to 85% of what is being sent
+  (never below 600 kb/s), then held for 2 s while the queue drains.
+- **Every link within 40 ms of its best**: the total grows by 6% a second
+  (at least 100 kb/s), and stops limiting once it reaches the sum of the
+  viewers' own caps.
+- **One viewer slow on its own**: left to that link's own control. Loss
+  alone is not a signal either; on a lossy Wi-Fi every viewer loses
+  packets independently.
+
+The total is split in proportion to each viewer's own cap (its picture
+size and codec), and a viewer that cannot use its share passes it on. A
+single viewer is never limited. `?budget=0` turns it off.
 
 ### The hardware encoder
 

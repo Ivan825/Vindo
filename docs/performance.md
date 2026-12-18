@@ -186,6 +186,65 @@ Chrome took about 8 s to report `disconnected`, and when the path came
 back the sharer flushed 8 s of queued video (22 Mb in one second), which
 the viewer had to discard before a fresh keyframe.
 
+### Shared upload
+
+Three viewers, plugged in, medians of 2 runs of 30 s. `budget=0` is the
+build without the shared budget (each connection on its own).
+
+| | `home-tight` (3 Mb/s shared) without → with | `home` (6 Mb/s shared) without → with |
+| --- | --- | --- |
+| Freezes per 30 s | 24 (11.8 s frozen) → **3 (1.5 s)** | 1 → 0 |
+| Picture p50 / p95 | 715 / 1416 → **367 / 720** ms | 171 / 389 → 173 / 346 ms |
+| Sound p50 | 657 → **424** ms | 229 → 186 ms |
+| Video packets lost | 11-16% → **1.4-2%** | 0.5% → 0.5% |
+| Round trip | ~330 → **~80** ms | ~60 → ~80 ms |
+
+On `bad`, where each viewer has its own slow, lossy line rather than a
+shared one, the two builds were within run-to-run noise (4 and 6 freezes).
+
+### Text
+
+`TEXT=static` and `TEXT=scroll` share a page of 15 px code-like text in
+Text mode; the viewer redraws exactly the page that was sent for each
+frame's stamp and scores the received picture as PSNR on brightness
+(higher is sharper). One viewer at 1080p, plugged in:
+
+| Codec | Still text | Scrolling text | Bitrate | Sharer CPU |
+| --- | --- | --- | --- | --- |
+| **H.265, hardware** | **49.6 dB** | **50.5 dB** | 0.66-0.70 Mb/s | 37-41% |
+| VP9, software | 47.6 dB | 49.3 dB | 0.56-0.66 Mb/s | 43-56% |
+| AV1, software | 46.9 dB | 48.6 dB | 0.38-0.47 Mb/s | 38-56% |
+
+Software VP9 and AV1 have screen-content modes that hardware encoders
+lack, so they were expected to win on text. They did not: the hardware
+encoder spends a few more bits and arrives sharpest, so Text mode keeps
+the same codec order. What did change is the ceiling: up to 1440 lines
+in Text mode at High, which this 1080-line test does not exercise.
+
+### The stopwatch (any app)
+
+`public/stopwatch.html` measures any screen share from the outside, so
+Vindo can be compared with Meet, Zoom, Discord or Teams on the same
+computer, network and content. Its clock tab draws the time as black and
+white cells between a magenta and a cyan marker on every frame; its
+reader captures the viewer's window, finds the markers, and takes the
+stamp from the time it reads it. On one computer both use the same clock,
+so the result is the whole path, plus the reader's own capture, which
+*Calibrate* measures by reading the clock tab directly and takes off
+(9 ms here, every frame read at 60 fps).
+
+Vindo through it, plugged in, a real tab capture of the clock (not the
+bench's fake screen), sharer and viewer in separate Chrome instances, 30 s:
+
+| | Result |
+| --- | --- |
+| Delay median / worst 5% / max | 57 / 59 / 69 ms, ~9 ms of it the reader's own |
+| New frames per second | 29.5 (the capture runs at 30) |
+| Freezes | 0 |
+
+Measuring another app is the same: share the clock tab in it, join as
+the viewer in another window, point the reader at that window.
+
 On Low Power Mode itself: with three viewers and the sharer in one
 throttled laptop, runs that stayed on software VP9 froze many times a
 minute even on a clean link, while runs on the hardware encoder were
@@ -206,6 +265,8 @@ NET=wifi,lossy REPEAT=3 npm run bench          # chosen profiles, repeated
 LAB="sync=native&codec=VP9;" npm run bench     # compare against the old behaviour
 TIMELINE=1 NET=wifi npm run bench              # second-by-second buffers and losses
 MOVE=8 NET=good npm run bench                  # cut every path at 8 s, time the recovery
+TEXT=scroll DPR=2 VIEWERS=1 npm run bench      # share scrolling text, score its sharpness
+VIEWERS=3 NET=home-tight LAB=";budget=0" npm run bench   # shared upload, with and without the budget
 ```
 
 `LAB` takes `;`-separated sets of diagnostic URL switches; an empty entry
@@ -213,7 +274,7 @@ is the default build. The switches: `codec=` (force a video codec),
 `sync=native` (the browser's own lip sync), `ptime=` (Opus packet length),
 `svc=` (a scalability mode such as `L1T3`), `lossbuf=0` (no loss buffer),
 `buf=` (a fixed extra buffer in ms instead), `restart=0` (no ICE restart
-on a stall or `disconnected`). Other variables: `VIEWERS`,
+on a stall or `disconnected`), `budget=0` (no shared upload budget). Other variables: `VIEWERS`,
 `BENCH_SECONDS`, `DPR` (device pixel ratio, 2 for 1080p pictures),
 `VERBOSE`, `STARTUP` (frame-by-frame start of a share), `SAME` (all in one
 browser), `HEADED`.

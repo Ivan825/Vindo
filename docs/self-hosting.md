@@ -69,6 +69,14 @@ need it. The trade-offs:
   The connection panel (<kbd>I</kbd>) shows *via TURN relay* when that
   happens.
 
+Vindo itself costs nothing to run: Vercel's free tier, public Nostr
+relays, public STUN. TURN is the only part that can cost money, which is
+why it is off unless you set it. If you never want a bill, leave it unset,
+or choose a plan that stops at its limit rather than charging past it
+(Metered's free Open Relay plan includes 20 GB a month; Cloudflare's TURN
+includes 1,000 GB a month free, then charges $0.05/GB to the card on the
+account).
+
 Options: run [coturn](https://github.com/coturn/coturn) on a small VPS, or
 use a hosted service with a free tier. Then:
 

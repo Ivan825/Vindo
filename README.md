@@ -159,6 +159,7 @@ network, jitter buffer, decode.
 | Delay on Wi-Fi-like jitter and 1% loss | picture **~120 ms**, sound **~117 ms**, no freezes, no creep |
 | 5% packet loss (one viewer) | **no freezes** (was 3 per 30 s), picture ~230 ms |
 | Every network path cut mid-stream (one viewer) | picture live again in **< 3 s** (was 10-12 s) |
+| Three viewers on one 3 Mb/s home upload | **3 freezes** per 30 s (was 24), picture ~370 ms (was ~715) |
 | Sharer's CPU, 1080p to three viewers | **~50%** of one core with the hardware encoder (software VP9: ~210%) |
 | Viewer in a normal window | 360–480p at **~1.0 Mb/s**, instead of 1080p at ~4.4 Mb/s |
 | Viewer whose tab is hidden | **~230 kb/s**, sound only |
@@ -205,6 +206,11 @@ What produces those numbers:
   just over one round trip so the copies arrive before they are due. At 5%
   loss that took freezes from 3 per 30 s to none, for ~60 ms more delay
   while the loss lasts; on a clean link it costs nothing.
+- **One upload, shared fairly.** Every viewer has their own connection,
+  and on a home upload they used to crowd each other out until everyone
+  froze. The sharer now splits one budget between them, cutting it the
+  moment round trips rise on most connections at once. Three viewers on a
+  3 Mb/s upload: 24 freezes per 30 s became 3, and the delay halved.
 - **A changed network is recovered in place.** Browsers take about 8 s to
   notice a dead connection. Each viewer notices within 1.5 s and the
   sharer finds a new route without starting over: when every network path
@@ -311,7 +317,8 @@ browsers.
 
 - **The sharer uploads one copy per viewer.** That is what keeps the delay
   low and lets each copy fit its viewer, but a sharer with 10 Mb/s of upload
-  and five viewers in full screen will see quality drop. Rooms are meant for
+  and five viewers in full screen will see quality drop (Vindo shares the
+  upload out so that it drops evenly instead of freezing). Rooms are meant for
   a handful of friends; past about eight viewers, expect it to strain.
 - **Direct connections can fail.** Without a TURN server, two people behind
   strict firewalls may not connect at all. Vindo says so when it happens.
@@ -325,6 +332,16 @@ browsers.
 - **Protected streams may show black.** Some streaming sites block screen
   capture of their video. That is the site's choice and Vindo cannot change
   it.
+
+## Compare it yourself
+
+[`/stopwatch.html`](public/stopwatch.html) on any Vindo deployment measures
+the real delay of any screen share on one computer: open its clock in a
+tab, share that tab in Vindo, Meet, Zoom, Discord or Teams, watch it as
+the viewer, and point the stopwatch at the viewer's window. It reports
+the delay, frame rate and freezes, after taking off its own measuring
+time. Same computer, same network, same content: a fair comparison, and
+nothing leaves the page.
 
 ## Documentation
 
